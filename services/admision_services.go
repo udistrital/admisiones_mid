@@ -2497,7 +2497,7 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		var evaluacionesInscripcionPrevias []map[string]interface{}
 		requisitoProgramaAcademicoId := requisitoProgramaAcademico[0]["Id"]
 		InscripcionId := Inscripciones[0]["Id"]
-		errEvaluacionesInscripcionPrevias := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?limit=0&query=InscripcionId:"+fmt.Sprintf("%v", InscripcionId)+",RequisitoProgramaAcademicoId:"+fmt.Sprintf("%v", requisitoProgramaAcademicoId), &evaluacionesInscripcionPrevias)
+		errEvaluacionesInscripcionPrevias := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?limit=0&query=InscripcionId:"+fmt.Sprintf("%v", InscripcionId)+",RequisitoProgramaAcademicoId:"+fmt.Sprintf("%v", requisitoProgramaAcademicoId)+",Activo:true", &evaluacionesInscripcionPrevias)
 
 		if errEvaluacionesInscripcionPrevias != nil {
 			return requestresponse.APIResponseDTO(false, 400, errEvaluacionesInscripcionPrevias, "error: no se pudo obtener las evaluaciones previas.")
