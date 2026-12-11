@@ -115,8 +115,6 @@ func (c *AdmisionController) PostEvaluacionAspirantes() {
 	data := c.Ctx.Input.RequestBody
 
 	respuesta := services.RegistrarEvaluaciones(data)
-	fmt.Println("respuestaaa")
-	fmt.Println(respuesta)
 	c.Ctx.Output.SetStatus(respuesta.Status)
 	c.Data["json"] = respuesta
 	c.ServeJSON()
