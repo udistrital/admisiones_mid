@@ -1246,8 +1246,12 @@ func CalcularPuntajeFinalDeAspirantes(data []byte) (APIResponseDTO requestrespon
 	var sumaCriterios float64 = 0
 	for _, requisito := range requisitoProgramaAcademicoResponse {
 		if requisito["Activo"].(bool) {
-			sumaCriterios += requisito["PorcentajeGeneral"].(float64)
-			criteriosRequeridos = append(criteriosRequeridos, requisito["RequisitoId"].(map[string]interface{}))
+			porcentaje := requisito["PorcentajeGeneral"].(float64)
+			sumaCriterios += porcentaje
+			// Un criterio sin peso no aporta al ponderado: no se exige su evaluación.
+			if porcentaje > 0 {
+				criteriosRequeridos = append(criteriosRequeridos, requisito["RequisitoId"].(map[string]interface{}))
+			}
 		}
 	}
 
