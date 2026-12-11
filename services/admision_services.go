@@ -2415,7 +2415,6 @@ func ManejoExito(alertas *[]interface{}, alerta *models.Alert, resultado map[str
 func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIResponse) {
 	var (
 		Evaluacion                 map[string]interface{}
-		Inscripciones              []map[string]interface{}
 		requisitoProgramaAcademico []map[string]interface{}
 		detalleCalificacion        string
 		ponderado                  float64
@@ -2453,6 +2452,53 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo decodificar el porcentaje específico.")
 	}
 
+	// Una sola consulta por lote: inscripciones activas de las personas del lote en el programa y periodo.
+	var personasLote []string
+	for _, aspiranteLote := range AspirantesData {
+		personasLote = append(personasLote, fmt.Sprintf("%v", aspiranteLote.(map[string]interface{})["Id"]))
+	}
+	inscripcionPorPersona := map[string]map[string]interface{}{}
+	if len(personasLote) > 0 {
+		var inscripcionesLote []map[string]interface{}
+		errInscripciones := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?limit=0&sortby=Id&order=asc&query=ProgramaAcademicoId:"+fmt.Sprintf("%v", ProgramaAcademicoId)+",PeriodoId:"+fmt.Sprintf("%v", PeriodoId)+",Activo:true,PersonaId__in:"+strings.Join(personasLote, "|"), &inscripcionesLote)
+		if errInscripciones != nil {
+			// El CRUD responde 404 con un objeto (no una lista) cuando no hay coincidencias; igual que antes,
+			// el aspirante sin inscripción se omite en vez de abortar el lote.
+			logs.Warning("RegistrarEvaluaciones: sin inscripciones para el lote: %v", errInscripciones)
+			inscripcionesLote = nil
+		}
+		for _, inscripcionLote := range inscripcionesLote {
+			// el CRUD devuelve [{}] cuando no hay datos: se ignora el objeto vacío
+			if inscripcionLote["Id"] == nil {
+				continue
+			}
+			clave := fmt.Sprintf("%v", inscripcionLote["PersonaId"])
+			if _, existe := inscripcionPorPersona[clave]; !existe {
+				inscripcionPorPersona[clave] = inscripcionLote
+			}
+		}
+	}
+
+	// Una sola consulta por lote: evaluaciones activas de este criterio, agrupadas por inscripción.
+	// detalle_evaluacion no admite filtrar por varias inscripciones, así que se trae lo activo del
+	// requisito del programa (acotado por programa, periodo y criterio) y se empareja en memoria.
+	evaluacionesPreviasPorInscripcion := map[string][]map[string]interface{}{}
+	requisitoProgramaAcademicoId := requisitoProgramaAcademico[0]["Id"]
+	if len(inscripcionPorPersona) > 0 {
+		var evaluacionesActivas []map[string]interface{}
+		errEvaluacionesActivas := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?limit=0&query=RequisitoProgramaAcademicoId:"+fmt.Sprintf("%v", requisitoProgramaAcademicoId)+",Activo:true", &evaluacionesActivas)
+		if errEvaluacionesActivas != nil {
+			return requestresponse.APIResponseDTO(false, 400, errEvaluacionesActivas, "error: no se pudo obtener las evaluaciones previas.")
+		}
+		for _, evaluacionActiva := range evaluacionesActivas {
+			if evaluacionActiva["Id"] == nil {
+				continue
+			}
+			clave := fmt.Sprintf("%v", evaluacionActiva["InscripcionId"])
+			evaluacionesPreviasPorInscripcion[clave] = append(evaluacionesPreviasPorInscripcion[clave], evaluacionActiva)
+		}
+	}
+
 	for i := 0; i < len(AspirantesData); i++ {
 		PersonaId := AspirantesData[i].(map[string]interface{})["Id"]
 		Asistencia := AspirantesData[i].(map[string]interface{})["Asistencia"]
@@ -2460,18 +2506,8 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 			Asistencia = nil
 		}
 
-		// Respuesta propia de cada aspirante (antes se compartía entre vueltas)
-		var responseEvaluacion map[string]interface{}
-
-		// Consultar la inscripción
-		errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=PersonaId:"+fmt.Sprintf("%v", PersonaId)+",ProgramaAcademicoId:"+fmt.Sprintf("%v", ProgramaAcademicoId)+",PeriodoId:"+fmt.Sprintf("%v", PeriodoId), &Inscripciones)
-		if errInscripcion != nil {
-			continue
-		}
-
-		// control de errores
-		if Inscripciones == nil || fmt.Sprintf("%v", Inscripciones[0]) == "map[]" {
-
+		inscripcion, hayInscripcion := inscripcionPorPersona[fmt.Sprintf("%v", PersonaId)]
+		if !hayInscripcion {
 			continue
 		}
 
@@ -2486,7 +2522,7 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		// fmt.Println("Ponderado: ", ponderado)
 		// fmt.Println("DetalleCalificacion: ", detalleCalificacion)
 		respuesta := map[string]interface{}{
-			"InscripcionId":                Inscripciones[0]["Id"],
+			"InscripcionId":                inscripcion["Id"],
 			"RequisitoProgramaAcademicoId": requisitoProgramaAcademico[0],
 			"Activo":                       true,
 			"FechaCreacion":                time.Now(),
@@ -2496,48 +2532,30 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		}
 
 		// validar que no exista una evaluación previa, si existe entonces se desactiva y se crea una nueva
-		var evaluacionesInscripcionPrevias []map[string]interface{}
-		requisitoProgramaAcademicoId := requisitoProgramaAcademico[0]["Id"]
-		InscripcionId := Inscripciones[0]["Id"]
-		errEvaluacionesInscripcionPrevias := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?limit=0&query=InscripcionId:"+fmt.Sprintf("%v", InscripcionId)+",RequisitoProgramaAcademicoId:"+fmt.Sprintf("%v", requisitoProgramaAcademicoId)+",Activo:true", &evaluacionesInscripcionPrevias)
+		claveInscripcion := fmt.Sprintf("%v", inscripcion["Id"])
+		for _, evaluacionInscripcionPrevia := range evaluacionesPreviasPorInscripcion[claveInscripcion] {
+			evaluacionInscripcionPrevia["Activo"] = false
 
-		if errEvaluacionesInscripcionPrevias != nil {
-			return requestresponse.APIResponseDTO(false, 400, errEvaluacionesInscripcionPrevias, "error: no se pudo obtener las evaluaciones previas.")
-		}
+			_, errResponseEvaluacionPut := requestresponse.Put(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion/"+fmt.Sprintf("%v", evaluacionInscripcionPrevia["Id"]), evaluacionInscripcionPrevia, requestresponse.ParseResonseNoFormat)
 
-		if evaluacionesInscripcionPrevias == nil {
-			// Registrar la evaluación
-			errResponseEvaluacion := request.SendJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion", "POST", &responseEvaluacion, respuesta)
-			if errResponseEvaluacion != nil {
-				return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo registrar la evaluación.")
-			}
-
-			if responseEvaluacion == nil || fmt.Sprintf("%v", responseEvaluacion) == "map[]" {
-				return requestresponse.APIResponseDTO(false, 404, nil, "error: no se pudo registrar la evaluación.")
-			}
-		} else {
-			// Desactivar la evaluación previa
-			for _, evaluacionInscripcionPrevia := range evaluacionesInscripcionPrevias {
-
-				evaluacionInscripcionPrevia["Activo"] = false
-
-				_, errResponseEvaluacionPut := requestresponse.Put(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion/"+fmt.Sprintf("%v", evaluacionInscripcionPrevia["Id"]), evaluacionInscripcionPrevia, requestresponse.ParseResonseNoFormat)
-
-				if errResponseEvaluacionPut != nil {
-					return requestresponse.APIResponseDTO(false, 400, errResponseEvaluacionPut, "error: no se pudo desactivar la evaluación previa.")
-				}
-			}
-
-			// Registrar la evaluación
-			errResponseEvaluacion := request.SendJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion", "POST", &responseEvaluacion, respuesta)
-			if errResponseEvaluacion != nil {
-				return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo registrar la evaluación.")
-			}
-
-			if responseEvaluacion == nil || fmt.Sprintf("%v", responseEvaluacion) == "map[]" {
-				return requestresponse.APIResponseDTO(false, 404, nil, "error: no se pudo registrar la evaluación.")
+			if errResponseEvaluacionPut != nil {
+				return requestresponse.APIResponseDTO(false, 400, errResponseEvaluacionPut, "error: no se pudo desactivar la evaluación previa.")
 			}
 		}
+
+		// Registrar la evaluación
+		var responseEvaluacion map[string]interface{}
+		errResponseEvaluacion := request.SendJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion", "POST", &responseEvaluacion, respuesta)
+		if errResponseEvaluacion != nil {
+			return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo registrar la evaluación.")
+		}
+
+		if responseEvaluacion == nil || fmt.Sprintf("%v", responseEvaluacion) == "map[]" {
+			return requestresponse.APIResponseDTO(false, 404, nil, "error: no se pudo registrar la evaluación.")
+		}
+
+		// si la misma persona aparece otra vez en el lote, la evaluación recién creada es la previa a desactivar
+		evaluacionesPreviasPorInscripcion[claveInscripcion] = []map[string]interface{}{responseEvaluacion}
 
 		respuestas = append(respuestas, responseEvaluacion)
 	}
