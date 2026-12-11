@@ -2545,7 +2545,7 @@ func calcularPonderadoConSubcriterios(porcentajeGeneral interface{}, porcentajeE
 	DetalleCalificacion := fmt.Sprintf("{\n\"asistencia\": %v,\n\"areas\":\n[", asistencia)
 
 	subCriterios, _ := porcentajeEspecificoJSON["areas"].([]interface{})
-	subCriteriosRequest := aspirante["subcriterios"].([]interface{})
+	subCriteriosRequest, _ := aspirante["subcriterios"].([]interface{})
 
 	for _, subCriterio := range subCriterios {
 		subCriterioMap, ok := subCriterio.(map[string]interface{})
@@ -2569,7 +2569,8 @@ func calcularPonderadoConSubcriterios(porcentajeGeneral interface{}, porcentajeE
 
 			if id == criterioId {
 				var f float64
-				if esNecesariaLaAsistenciaEnElRequisito == true && aspirante["Asistencia"] == true {
+				// Puntúa si el criterio no exige asistencia, o si la exige y el aspirante asistió.
+				if esNecesariaLaAsistenciaEnElRequisito != true || aspirante["Asistencia"] == true {
 					f, _ = strconv.ParseFloat(fmt.Sprintf("%v", subCriterioRequestMap["puntaje"]), 64)
 				} else {
 					f = 0.0
