@@ -2614,7 +2614,16 @@ func calcularPonderadoConSubcriterios(porcentajeGeneral interface{}, porcentajeE
 	Ponderado *= (general / 100)
 
 	DetalleCalificacion = strings.TrimSuffix(DetalleCalificacion, ",\n") // Eliminar la última coma
-	DetalleCalificacion += "\n]\n}"
+	DetalleCalificacion += "\n]"
+
+	// Puntaje global informado por el aspirante (p. ej. el global del ICFES): es opcional y solo se conserva
+	// en el detalle, no interviene en el ponderado.
+	if puntajeGlobal, ok := aspirante["global"]; ok && puntajeGlobal != nil {
+		if g, err := strconv.ParseFloat(fmt.Sprintf("%v", puntajeGlobal), 64); err == nil {
+			DetalleCalificacion += fmt.Sprintf(",\n\"global\": %v", g)
+		}
+	}
+	DetalleCalificacion += "\n}"
 
 	return Ponderado, DetalleCalificacion
 }
