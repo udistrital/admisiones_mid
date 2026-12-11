@@ -2419,7 +2419,6 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		requisitoProgramaAcademico []map[string]interface{}
 		detalleCalificacion        string
 		ponderado                  float64
-		responseEvaluacion         map[string]interface{}
 		respuestas                 []map[string]interface{}
 	)
 
@@ -2460,6 +2459,9 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		if Asistencia == "" {
 			Asistencia = nil
 		}
+
+		// Respuesta propia de cada aspirante (antes se compartía entre vueltas)
+		var responseEvaluacion map[string]interface{}
 
 		// Consultar la inscripción
 		errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=PersonaId:"+fmt.Sprintf("%v", PersonaId)+",ProgramaAcademicoId:"+fmt.Sprintf("%v", ProgramaAcademicoId)+",PeriodoId:"+fmt.Sprintf("%v", PeriodoId), &Inscripciones)
