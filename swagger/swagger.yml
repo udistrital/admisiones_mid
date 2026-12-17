@@ -1,8 +1,7 @@
 swagger: "2.0"
 info:
   title: beego Test API
-  description: |
-    beego has a very cool tools to autogenerate documents for your API
+  description: beego has a very cool tools to autogenerate documents for your API
   version: 1.0.0
   termsOfService: http://beego.me/
   contact:
@@ -16,9 +15,7 @@ paths:
     post:
       tags:
       - admision
-      description: |-
-        Agregar CriterioIcfes
-        <br>
+      description: Agregar CriterioIcfes
       operationId: AdmisionController.PostCriterioIcfes
       parameters:
       - in: body
@@ -36,9 +33,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
-        <br>
+      description: get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
       operationId: AdmisionController.ListadoAdmitidos
       parameters:
       - in: query
@@ -68,9 +63,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get proyecto curriculares de facultad
-        <br>
+      description: get proyecto curriculares de facultad
       operationId: AdmisionController.GetAcademicoAspirantesInscritos
       responses:
         "200":
@@ -81,9 +74,7 @@ paths:
     post:
       tags:
       - admision
-      description: |-
-        get Aspirantes by id_periodo and id_proyecto
-        <br>
+      description: get Aspirantes by id_periodo and id_proyecto
       operationId: AdmisionController.GetAspirantesByPeriodoByProyecto
       parameters:
       - in: body
@@ -101,9 +92,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get Lista estados aspirantes de proyectos activos
-        <br>
+      description: get Lista estados aspirantes de proyectos activos
       operationId: AdmisionController.GetListaAspirantesPorProyectosActivos
       parameters:
       - in: query
@@ -127,9 +116,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get aspirantes con evaluacion por criterio general
-        <br>
+      description: get aspirantes con evaluacion por criterio general
       operationId: AdmisionController.GetAspirantesConEvaluacion
       parameters:
       - in: query
@@ -158,9 +145,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get Lista estados aspirantes by id_periodo id_nivel id_proyecto and tipo_lista
-        <br>
+      description: get Lista estados aspirantes by id_periodo id_nivel id_proyecto and tipo_lista
       operationId: AdmisionController.GetListaAspirantesPor
       parameters:
       - in: query
@@ -189,9 +174,7 @@ paths:
     put:
       tags:
       - admision
-      description: |-
-        Se calcula la nota final de cada aspirante
-        <br>
+      description: Se calcula la nota final de cada aspirante
       operationId: AdmisionController.PutNotaFinalAspirantes
       parameters:
       - in: body
@@ -205,13 +188,31 @@ paths:
           description: '{}'
         "403":
           description: body is empty
+  /admision/cargue-snp:
+    post:
+      tags:
+      - admision
+      description: Carga un bloque de filas del archivo de PRISMA (SNP). Cada fila se cruza por documento y, si no aparece, por SNP, y se escribe en cada inscripción de pregrado de la persona en el periodo con la ponderación de su programa. Devuelve el reporte por categorías y el detalle de las filas no guardadas.
+      operationId: AdmisionController.PostCargueSnp
+      parameters:
+      - in: body
+        name: body
+        description: PeriodoId, Encabezado (opcional) y Filas [{Linea, Columnas}]
+        required: true
+        schema:
+          $ref: '#/definitions/{}'
+      responses:
+        "200":
+          description: '{}'
+        "400":
+          description: body is empty o inválido
+        "502":
+          description: un servicio consultado no respondió
   /admision/criterio:
     get:
       tags:
       - admision
-      description: |-
-        Consultar los criterios y subcriterios
-        <br>
+      description: Consultar los criterios y subcriterios
       operationId: AdmisionController.CriteriosSubcriterios
       responses:
         "200":
@@ -222,9 +223,7 @@ paths:
     post:
       tags:
       - admision
-      description: |-
-        Agregar PostCuposAdmision
-        <br>
+      description: Agregar PostCuposAdmision
       operationId: AdmisionController.PostCuposAdmision
       parameters:
       - in: body
@@ -242,9 +241,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get DependenciaId por Vinculacion de tercero, verificando cargo
-        <br>
+      description: get DependenciaId por Vinculacion de tercero, verificando cargo
       operationId: AdmisionController.GetDependenciaPorVinculacionTercero
       parameters:
       - in: path
@@ -262,9 +259,7 @@ paths:
     post:
       tags:
       - admision
-      description: |-
-        post cambioestadoaspirante by id_periodo and id_proyecto
-        <br>
+      description: post cambioestadoaspirante by id_periodo and id_proyecto
       operationId: AdmisionController.CambioEstadoAspiranteByPeriodoByProyecto
       parameters:
       - in: body
@@ -282,9 +277,7 @@ paths:
     post:
       tags:
       - admision
-      description: |-
-        Agregar la evaluacion de los aspirantes de acuerdo a los criterios
-        <br>
+      description: Agregar la evaluacion de los aspirantes de acuerdo a los criterios
       operationId: AdmisionController.PostEvaluacionAspirantes
       parameters:
       - in: body
@@ -302,9 +295,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        Consultar la evaluacion de los aspirantes de acuerdo a los criterios
-        <br>
+      description: Consultar la evaluacion de los aspirantes de acuerdo a los criterios
       operationId: AdmisionController.GetEvaluacionAspirantes
       parameters:
       - in: path
@@ -334,9 +325,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
-        <br>
+      description: get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
       operationId: AdmisionController.GetEvaluarAspirantesPregrado
       parameters:
       - in: query
@@ -360,9 +349,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get Lista de facultad inscritos
-        <br>
+      description: get Lista de facultad inscritos
       operationId: AdmisionController.GetFacultadAspirantesInscritos
       responses:
         "200":
@@ -373,9 +360,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get aspirantes con evaluacion por criterio general
-        <br>
+      description: get aspirantes con evaluacion por criterio general
       operationId: AdmisionController.GetlistadoGeneralPregrado
       parameters:
       - in: query
@@ -393,9 +378,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
-        <br>
+      description: get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
       operationId: AdmisionController.ListadoOficializados
       parameters:
       - in: query
@@ -425,9 +408,7 @@ paths:
     post:
       tags:
       - admision
-      description: |-
-        get PuntajeTotalCriteio by id_periodo and id_proyecto
-        <br>
+      description: get PuntajeTotalCriteio by id_periodo and id_proyecto
       operationId: AdmisionController.GetPuntajeTotalByPeriodoByProyecto
       parameters:
       - in: body
@@ -445,9 +426,7 @@ paths:
     put:
       tags:
       - admision
-      description: |-
-        Se actualiza el estado de inscripción de los aspirantes que no cumplan con el puntaje mínimo de un proyecto
-        <br>
+      description: Se actualiza el estado de inscripción de los aspirantes que no cumplan con el puntaje mínimo de un proyecto
       operationId: AdmisionController.PutAspirantePuntajeMinimo
       parameters:
       - in: body
@@ -465,9 +444,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        Generar PDF Soporte de configuracion
-        <br>
+      description: Generar PDF Soporte de configuracion
       operationId: AdmisionController.SoporteConfiguracion
       parameters:
       - in: path
@@ -491,9 +468,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        Obtiene la suite de inscripción de programa por periodo, dependencia y tipo de inscripción
-        <br>
+      description: Obtiene la suite de inscripción de programa por periodo, dependencia y tipo de inscripción
       operationId: AdmisionController.GetSuite
       parameters:
       - in: query
@@ -522,9 +497,7 @@ paths:
     post:
       tags:
       - admision
-      description: |-
-        Crea una nueva suite de inscripción de programa
-        <br>
+      description: Crea una nueva suite de inscripción de programa
       operationId: AdmisionController.PostSuite
       parameters:
       - in: body
@@ -542,9 +515,7 @@ paths:
     get:
       tags:
       - admision
-      description: |-
-        Obtiene una suite de inscripción por su ID
-        <br>
+      description: Obtiene una suite de inscripción por su ID
       operationId: AdmisionController.GetSuitePorId
       parameters:
       - in: path
@@ -561,9 +532,7 @@ paths:
     put:
       tags:
       - admision
-      description: |-
-        Actualiza una suite de inscripción por su ID
-        <br>
+      description: Actualiza una suite de inscripción por su ID
       operationId: AdmisionController.PutSuitePorId
       parameters:
       - in: path
@@ -587,9 +556,7 @@ paths:
     get:
       tags:
       - codificacion
-      description: |-
-        get admitidos por id de proyecto y periodo
-        <br>
+      description: get admitidos por id de proyecto y periodo
       operationId: CodificacionController.GetAdmitidos
       parameters:
       - in: query
@@ -630,9 +597,7 @@ paths:
     post:
       tags:
       - codificacion
-      description: |-
-        Guardar códigos
-        <br>
+      description: Guardar códigos
       operationId: CodificacionController.PostGuardarCodigos
       parameters:
       - in: body
@@ -650,9 +615,7 @@ paths:
     post:
       tags:
       - codificacion
-      description: |-
-        Generar códigos
-        <br>
+      description: Generar códigos
       operationId: CodificacionController.PostGenerarCodigos
       parameters:
       - in: body
@@ -676,9 +639,7 @@ paths:
     get:
       tags:
       - gestion-correos
-      description: |-
-        Endpoint para sugerencias de correos institucional sin homonimo
-        <br>
+      description: Endpoint para sugerencias de correos institucional sin homonimo
       operationId: GestionCorreosController.SugerenciaCorreoInstitucional
       parameters:
       - in: query
@@ -704,9 +665,7 @@ paths:
     get:
       tags:
       - liquidacion
-      description: |-
-        get Liquidacion by id
-        <br>
+      description: get Liquidacion by id
       operationId: LiquidacionController.GetLiquidacion
       parameters:
       - in: path
@@ -724,9 +683,7 @@ paths:
     post:
       tags:
       - liquidacion
-      description: |-
-        create Liquidacion
-        <br>
+      description: create Liquidacion
       operationId: LiquidacionController.Create
       parameters:
       - in: body
@@ -746,9 +703,7 @@ paths:
     put:
       tags:
       - liquidacion
-      description: |-
-        update the Liquidacion
-        <br>
+      description: update the Liquidacion
       operationId: LiquidacionController.Put
       parameters:
       - in: path
@@ -772,9 +727,7 @@ paths:
     delete:
       tags:
       - liquidacion
-      description: |-
-        delete the Liquidacion
-        <br>
+      description: delete the Liquidacion
       operationId: LiquidacionController.Delete
       parameters:
       - in: path
@@ -791,9 +744,7 @@ paths:
     post:
       tags:
       - liquidacion
-      description: |-
-        create InformeLiquidacionPosgrado
-        <br>
+      description: create InformeLiquidacionPosgrado
       operationId: LiquidacionController.Create
       parameters:
       - in: body
@@ -813,9 +764,7 @@ paths:
     post:
       tags:
       - liquidacion
-      description: |-
-        create InformeLiquidacionPregrado
-        <br>
+      description: create InformeLiquidacionPregrado
       operationId: LiquidacionController.Create
       parameters:
       - in: body
@@ -835,9 +784,7 @@ paths:
     get:
       tags:
       - liquidacion
-      description: |-
-        get Liquidacion
-        <br>
+      description: get Liquidacion
       operationId: LiquidacionController.GetAll
       parameters:
       - in: query
@@ -854,8 +801,7 @@ paths:
         type: string
       - in: query
         name: order
-        description: Order corresponding to each sortby field, if single value, apply
-          to all sortby fields. e.g. desc,asc ...
+        description: Order corresponding to each sortby field, if single value, apply to all sortby fields. e.g. desc,asc ...
         type: string
       - in: query
         name: limit
@@ -876,9 +822,7 @@ paths:
     get:
       tags:
       - reporte
-      description: |-
-        get Reportes
-        <br>
+      description: get Reportes
       operationId: ReportesController.GetAll
       parameters:
       - in: query
@@ -903,15 +847,12 @@ paths:
     post:
       tags:
       - reporte
-      description: |-
-        Crear reportes dinamicos
-        <br>
+      description: Crear reportes dinamicos
       operationId: ReportesController.GenerarReportes
       parameters:
       - in: body
         name: body
-        description: body con la información de las filas a eliminar el proeycto y
-          el periodo
+        description: body con la información de las filas a eliminar el proeycto y el periodo
         required: true
         schema:
           $ref: '#/definitions/{}'
@@ -926,9 +867,7 @@ paths:
     put:
       tags:
       - reporte
-      description: |-
-        update the Reportes
-        <br>
+      description: update the Reportes
       operationId: ReportesController.Put
       parameters:
       - in: path
@@ -952,9 +891,7 @@ paths:
     delete:
       tags:
       - reporte
-      description: |-
-        delete the Reportes
-        <br>
+      description: delete the Reportes
       operationId: ReportesController.Delete
       parameters:
       - in: path
@@ -971,9 +908,7 @@ paths:
     get:
       tags:
       - reporte
-      description: |-
-        get Reportes
-        <br>
+      description: get Reportes
       operationId: ReportesController.GetInscripcionEvaluacionReporte
       parameters:
       - in: query
@@ -999,9 +934,7 @@ paths:
     get:
       tags:
       - reporte
-      description: |-
-        Reportes de Caracterización
-        <br>
+      description: Reportes de Caracterización
       operationId: ReportesController.ReporteCaracterizacion
       parameters:
       - in: query
