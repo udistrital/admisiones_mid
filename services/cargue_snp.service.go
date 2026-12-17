@@ -16,9 +16,14 @@ package services
 //   - Ninguna fila se descarta en silencio: solo se omiten el encabezado y las líneas vacías.
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -126,13 +131,14 @@ type ReporteCargueSnp struct {
 // Configuración
 
 type configCargueSnp struct {
-	Prefijos      map[string]bool
-	Trabajadores  int
-	Presupuesto   time.Duration
-	MaxFilas      int
-	TrozoConsulta int
-	CacheTTL      time.Duration
-	CriterioId    int
+	Prefijos        map[string]bool
+	Trabajadores    int
+	Presupuesto     time.Duration
+	MaxFilas        int
+	TrozoConsulta   int
+	CacheTTL        time.Duration
+	TimeoutPeticion time.Duration
+	CriterioId      int
 }
 
 func leerConfiguracionCargueSnp() configCargueSnp {
@@ -152,13 +158,14 @@ func leerConfiguracionCargueSnp() configCargueSnp {
 		return def
 	}
 	return configCargueSnp{
-		Prefijos:      prefijos,
-		Trabajadores:  positivo("CargueSnpTrabajadores", 4),
-		Presupuesto:   time.Duration(positivo("CargueSnpPresupuestoSegundos", 20)) * time.Second,
-		MaxFilas:      positivo("CargueSnpMaxFilas", 500),
-		TrozoConsulta: positivo("CargueSnpTrozoConsulta", 200),
-		CacheTTL:      time.Duration(beego.AppConfig.DefaultInt("CargueSnpCacheSegundos", 60)) * time.Second,
-		CriterioId:    positivo("CargueSnpCriterioId", 1),
+		Prefijos:        prefijos,
+		Trabajadores:    positivo("CargueSnpTrabajadores", 4),
+		Presupuesto:     time.Duration(positivo("CargueSnpPresupuestoSegundos", 20)) * time.Second,
+		MaxFilas:        positivo("CargueSnpMaxFilas", 500),
+		TrozoConsulta:   positivo("CargueSnpTrozoConsulta", 200),
+		CacheTTL:        time.Duration(beego.AppConfig.DefaultInt("CargueSnpCacheSegundos", 60)) * time.Second,
+		TimeoutPeticion: time.Duration(positivo("CargueSnpTimeoutSegundos", 10)) * time.Second,
+		CriterioId:      positivo("CargueSnpCriterioId", 1),
 	}
 }
 
@@ -504,11 +511,11 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	// 3. Resolución documento -> tercero -> inscripciones de pregrado del periodo.
 	pregrado, err := cli.ProgramasPregrado()
 	if err != nil {
-		return requestresponse.APIResponseDTO(false, 502, nil, "error: no se pudo consultar los programas de pregrado.")
+		return respuesta502(err, "error: no se pudo consultar los programas de pregrado.")
 	}
 	fichas, err := cli.FichasDelPeriodo(sol.PeriodoId)
 	if err != nil {
-		return requestresponse.APIResponseDTO(false, 502, nil, "error: no se pudo consultar las fichas ICFES del periodo.")
+		return respuesta502(err, "error: no se pudo consultar las fichas ICFES del periodo.")
 	}
 	snpPorInscripcion := map[int]string{}
 	fichasPorSnp := map[string][]fichaCargue{}
@@ -528,7 +535,7 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	sort.Strings(listaDocs)
 	tercerosPorDoc, err := consultarTercerosPorDocumento(cli, cfg, listaDocs)
 	if err != nil {
-		return requestresponse.APIResponseDTO(false, 502, nil, "error: no se pudo consultar los terceros por documento.")
+		return respuesta502(err, "error: no se pudo consultar los terceros por documento.")
 	}
 	personasSet := map[int]bool{}
 	for _, ids := range tercerosPorDoc {
@@ -543,7 +550,7 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	sort.Ints(personas)
 	inscPorPersona, err := consultarInscripcionesPregrado(cli, cfg, sol.PeriodoId, personas, pregrado)
 	if err != nil {
-		return requestresponse.APIResponseDTO(false, 502, nil, "error: no se pudo consultar las inscripciones del periodo.")
+		return respuesta502(err, "error: no se pudo consultar las inscripciones del periodo.")
 	}
 
 	// 4. Cada fila: por documento, o por SNP. Se arman los objetivos (fila, inscripción).
@@ -659,7 +666,7 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	if len(programas) > 0 {
 		catalogo, err = cli.CatalogoAbreviaciones(cfg.CriterioId)
 		if err != nil {
-			return requestresponse.APIResponseDTO(false, 502, nil, "error: no se pudo consultar el catálogo de áreas del criterio.")
+			return respuesta502(err, "error: no se pudo consultar el catálogo de áreas del criterio.")
 		}
 	}
 	ejecutarEnParalelo(len(programas), cfg.Trabajadores, func(i int) {
@@ -675,8 +682,7 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	})
 	for i, e := range errProg {
 		if e != nil {
-			return requestresponse.APIResponseDTO(false, 502, nil,
-				fmt.Sprintf("error: no se pudo consultar la configuración del programa %d.", programas[i]))
+			return respuesta502(e, fmt.Sprintf("error: no se pudo consultar la configuración del programa %d.", programas[i]))
 		}
 	}
 	configPrograma := map[int]*configuracionCargue{}
@@ -744,7 +750,11 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 		case !resultados[i].hecho:
 			lineasSinProcesar[t.Objetivo.Fila.Linea] = true
 		case resultados[i].err != nil:
-			acc.inscripcion(t.Objetivo.Fila, t.Objetivo.Inscripcion, CatErrorEscritura, "no se pudo registrar la evaluación: "+resultados[i].err.Error(), t.Objetivo.Nota)
+			motivo := "no se pudo registrar la evaluación: " + resultados[i].err.Error()
+			if esTiempoAgotado(resultados[i].err) {
+				motivo = "tiempo agotado al registrar la evaluación; pudo haberse creado. Al volver a cargar el archivo saldrá como ya cargada si se creó, o se escribirá si no"
+			}
+			acc.inscripcion(t.Objetivo.Fila, t.Objetivo.Inscripcion, CatErrorEscritura, motivo, t.Objetivo.Nota)
 		default:
 			// las guardadas solo aparecen en el detalle si llevan una nota
 			acc.reporte.Conteos[CatGuardada]++
@@ -761,6 +771,15 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	sort.Ints(acc.reporte.SinProcesar)
 
 	return finalizarReporte(acc)
+}
+
+// respuesta502 es la respuesta cuando una consulta previa a escribir falla: no se escribió nada y el front puede
+// reintentar el bloque. Si fue por tiempo agotado se dice.
+func respuesta502(err error, mensaje string) requestresponse.APIResponse {
+	if esTiempoAgotado(err) {
+		mensaje += " Tiempo agotado: el servicio tardó demasiado; no se escribió nada, se puede reintentar el bloque."
+	}
+	return requestresponse.APIResponseDTO(false, 502, nil, mensaje)
 }
 
 func finalizarReporte(acc *acumulador) requestresponse.APIResponse {
@@ -998,11 +1017,72 @@ func consultarInscripcionesPregrado(cli clientesCargueSnp, cfg configCargueSnp, 
 // Implementación sobre los CRUD
 
 type clientesHTTPCargueSnp struct {
-	cfg configCargueSnp
+	cfg         configCargueSnp
+	http        *http.Client // propio de este cargue, con tiempo máximo por petición (el de utils_oas no tiene)
+	terceros    string
+	inscripcion string
+	evaluacion  string
+	proyecto    string
 }
 
 func nuevosClientesHTTPCargueSnp(cfg configCargueSnp) clientesCargueSnp {
-	return &clientesHTTPCargueSnp{cfg: cfg}
+	return &clientesHTTPCargueSnp{
+		cfg:         cfg,
+		http:        &http.Client{Timeout: cfg.TimeoutPeticion},
+		terceros:    beego.AppConfig.String("TercerosService"),
+		inscripcion: beego.AppConfig.String("InscripcionService"),
+		evaluacion:  beego.AppConfig.String("EvaluacionInscripcionService"),
+		proyecto:    beego.AppConfig.String("ProyectoAcademicoService"),
+	}
+}
+
+// errTiempoAgotado marca una petición que superó el tiempo máximo. Al escribir, el resultado es incierto: el CRUD
+// pudo haber creado el registro antes de que se agotara la espera.
+var errTiempoAgotado = errors.New("tiempo agotado")
+
+func esTiempoAgotado(err error) bool {
+	if errors.Is(err, errTiempoAgotado) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+func (c *clientesHTTPCargueSnp) hacer(metodo, urlp string, cuerpo interface{}) (int, []byte, error) {
+	var lector io.Reader
+	if cuerpo != nil {
+		b, err := json.Marshal(cuerpo)
+		if err != nil {
+			return 0, nil, err
+		}
+		lector = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(metodo, urlp, lector)
+	if err != nil {
+		return 0, nil, err
+	}
+	// misma cabecera que el resto del MID (vacía si no se configuró)
+	req.Header.Set("Authorization", request.GetHeader())
+	req.Header.Set("Accept", "application/json")
+	if cuerpo != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if esTiempoAgotado(err) {
+			return 0, nil, fmt.Errorf("%w (más de %s)", errTiempoAgotado, c.cfg.TimeoutPeticion)
+		}
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	datos, err := io.ReadAll(resp.Body)
+	if err != nil {
+		if esTiempoAgotado(err) {
+			return resp.StatusCode, nil, fmt.Errorf("%w (más de %s)", errTiempoAgotado, c.cfg.TimeoutPeticion)
+		}
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, datos, nil
 }
 
 type entradaCache struct {
@@ -1034,12 +1114,16 @@ func conCache(ttl time.Duration, clave string, cargar func() (interface{}, error
 	return v, nil
 }
 
-// listaCRUD consulta una URL y devuelve solo los registros reales: el CRUD responde [{}] cuando no hay datos y un
+// lista consulta una URL y devuelve solo los registros reales: el CRUD responde [{}] cuando no hay datos y un
 // objeto con Status 404 cuando no hay coincidencias. Cualquier otra forma, o un fallo de red, es un error.
-func listaCRUD(urlp string) ([]map[string]interface{}, error) {
-	var crudo interface{}
-	if err := request.GetJson(urlp, &crudo); err != nil {
+func (c *clientesHTTPCargueSnp) lista(urlp string) ([]map[string]interface{}, error) {
+	_, datos, err := c.hacer("GET", urlp, nil)
+	if err != nil {
 		return nil, err
+	}
+	var crudo interface{}
+	if err := json.Unmarshal(datos, &crudo); err != nil {
+		return nil, fmt.Errorf("respuesta que no es JSON")
 	}
 	switch v := crudo.(type) {
 	case []interface{}:
@@ -1082,7 +1166,7 @@ func (c *clientesHTTPCargueSnp) TercerosPorDocumento(numeros []string) ([]tercer
 	for i, n := range numeros {
 		escapados[i] = url.QueryEscape(n)
 	}
-	l, err := listaCRUD(beego.AppConfig.String("TercerosService") + "datos_identificacion?limit=0&query=Activo:true,Numero__in:" + strings.Join(escapados, "|"))
+	l, err := c.lista(c.terceros + "datos_identificacion?limit=0&query=Activo:true,Numero__in:" + strings.Join(escapados, "|"))
 	if err != nil {
 		return nil, err
 	}
@@ -1106,7 +1190,7 @@ func (c *clientesHTTPCargueSnp) InscripcionesActivas(periodo int, personas []int
 	for i, p := range personas {
 		ids[i] = strconv.Itoa(p)
 	}
-	l, err := listaCRUD(beego.AppConfig.String("InscripcionService") + "inscripcion?limit=0&sortby=Id&order=asc&query=Activo:true,PeriodoId:" + strconv.Itoa(periodo) + ",PersonaId__in:" + strings.Join(ids, "|"))
+	l, err := c.lista(c.inscripcion + "inscripcion?limit=0&sortby=Id&order=asc&query=Activo:true,PeriodoId:" + strconv.Itoa(periodo) + ",PersonaId__in:" + strings.Join(ids, "|"))
 	if err != nil {
 		return nil, err
 	}
@@ -1124,7 +1208,7 @@ func (c *clientesHTTPCargueSnp) InscripcionesActivas(periodo int, personas []int
 
 func (c *clientesHTTPCargueSnp) ProgramasPregrado() (map[int]bool, error) {
 	v, err := conCache(c.cfg.CacheTTL, "programas_pregrado", func() (interface{}, error) {
-		l, err := listaCRUD(beego.AppConfig.String("ProyectoAcademicoService") + "proyecto_academico_institucion?query=NivelFormacionId:1&limit=0")
+		l, err := c.lista(c.proyecto + "proyecto_academico_institucion?query=NivelFormacionId:1&limit=0")
 		if err != nil {
 			return nil, err
 		}
@@ -1144,7 +1228,7 @@ func (c *clientesHTTPCargueSnp) ProgramasPregrado() (map[int]bool, error) {
 
 func (c *clientesHTTPCargueSnp) FichasDelPeriodo(periodo int) ([]fichaCargue, error) {
 	v, err := conCache(c.cfg.CacheTTL, "fichas_"+strconv.Itoa(periodo), func() (interface{}, error) {
-		l, err := listaCRUD(beego.AppConfig.String("InscripcionService") + "inscripcion_pregrado?limit=0&query=Activo:true,InscripcionId.PeriodoId:" + strconv.Itoa(periodo) + ",InscripcionId.Activo:true")
+		l, err := c.lista(c.inscripcion + "inscripcion_pregrado?limit=0&query=Activo:true,InscripcionId.PeriodoId:" + strconv.Itoa(periodo) + ",InscripcionId.Activo:true")
 		if err != nil {
 			return nil, err
 		}
@@ -1169,7 +1253,7 @@ func (c *clientesHTTPCargueSnp) FichasDelPeriodo(periodo int) ([]fichaCargue, er
 
 func (c *clientesHTTPCargueSnp) CatalogoAbreviaciones(criterioId int) (map[int]string, error) {
 	v, err := conCache(c.cfg.CacheTTL, "catalogo_"+strconv.Itoa(criterioId), func() (interface{}, error) {
-		l, err := listaCRUD(beego.AppConfig.String("EvaluacionInscripcionService") + "requisito?limit=0&query=Activo:true,RequisitoPadreId.Id:" + strconv.Itoa(criterioId))
+		l, err := c.lista(c.evaluacion + "requisito?limit=0&query=Activo:true,RequisitoPadreId.Id:" + strconv.Itoa(criterioId))
 		if err != nil {
 			return nil, err
 		}
@@ -1190,7 +1274,7 @@ func (c *clientesHTTPCargueSnp) CatalogoAbreviaciones(criterioId int) (map[int]s
 }
 
 func (c *clientesHTTPCargueSnp) ConfiguracionCriterio(programa, periodo, criterioId int) (*configuracionCargue, error) {
-	l, err := listaCRUD(beego.AppConfig.String("EvaluacionInscripcionService") + fmt.Sprintf("requisito_programa_academico?limit=0&query=Activo:true,ProgramaAcademicoId:%d,PeriodoId:%d,RequisitoId:%d", programa, periodo, criterioId))
+	l, err := c.lista(c.evaluacion + fmt.Sprintf("requisito_programa_academico?limit=0&query=Activo:true,ProgramaAcademicoId:%d,PeriodoId:%d,RequisitoId:%d", programa, periodo, criterioId))
 	if err != nil {
 		return nil, err
 	}
@@ -1214,7 +1298,7 @@ func (c *clientesHTTPCargueSnp) ConfiguracionCriterio(programa, periodo, criteri
 }
 
 func (c *clientesHTTPCargueSnp) InscripcionesConDetalleActivo(requisitoProgramaId int) (map[int]bool, error) {
-	l, err := listaCRUD(beego.AppConfig.String("EvaluacionInscripcionService") + "detalle_evaluacion?limit=0&query=RequisitoProgramaAcademicoId:" + strconv.Itoa(requisitoProgramaId) + ",Activo:true")
+	l, err := c.lista(c.evaluacion + "detalle_evaluacion?limit=0&query=RequisitoProgramaAcademicoId:" + strconv.Itoa(requisitoProgramaId) + ",Activo:true")
 	if err != nil {
 		return nil, err
 	}
@@ -1232,7 +1316,7 @@ func (c *clientesHTTPCargueSnp) InscripcionesConDetalleActivo(requisitoProgramaI
 }
 
 func (c *clientesHTTPCargueSnp) DocumentosDePersona(personaId int) ([]string, error) {
-	l, err := listaCRUD(beego.AppConfig.String("TercerosService") + "datos_identificacion?limit=0&query=Activo:true,TerceroId.Id:" + strconv.Itoa(personaId))
+	l, err := c.lista(c.terceros + "datos_identificacion?limit=0&query=Activo:true,TerceroId.Id:" + strconv.Itoa(personaId))
 	if err != nil {
 		return nil, err
 	}
@@ -1246,12 +1330,13 @@ func (c *clientesHTTPCargueSnp) DocumentosDePersona(personaId int) ([]string, er
 }
 
 func (c *clientesHTTPCargueSnp) CrearDetalle(cuerpo map[string]interface{}) error {
-	var respuesta map[string]interface{}
-	if err := request.SendJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion", "POST", &respuesta, cuerpo); err != nil {
+	estado, datos, err := c.hacer("POST", c.evaluacion+"detalle_evaluacion", cuerpo)
+	if err != nil {
 		return err
 	}
-	if respuesta == nil || respuesta["Id"] == nil {
-		return fmt.Errorf("el CRUD no devolvió el registro creado")
+	var respuesta map[string]interface{}
+	if estado < 200 || estado > 299 || json.Unmarshal(datos, &respuesta) != nil || respuesta["Id"] == nil {
+		return fmt.Errorf("el CRUD respondió %d sin devolver el registro creado", estado)
 	}
 	return nil
 }

@@ -3,6 +3,8 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,8 @@ type falsoCargue struct {
 	cargadas      map[int]map[int]bool
 	docs          map[int][]string
 	falla         map[int]bool
+	fallaTiempo   map[int]bool
+	errTerceros   error
 	retraso       time.Duration
 
 	creados        map[int][]map[string]interface{}
@@ -35,7 +39,7 @@ func nuevoFalso() *falsoCargue {
 	return &falsoCargue{
 		terceros: map[string][]int{}, inscripciones: map[int][]inscripcionCargue{}, pregrado: map[int]bool{10: true, 20: true, 30: true},
 		catalogo: map[int]string{4: "PLC", 5: "PMA", 6: "PSC", 7: "PCN", 8: "PIN"},
-		configs:  map[int]*configuracionCargue{}, cargadas: map[int]map[int]bool{}, docs: map[int][]string{}, falla: map[int]bool{},
+		configs:  map[int]*configuracionCargue{}, cargadas: map[int]map[int]bool{}, docs: map[int][]string{}, falla: map[int]bool{}, fallaTiempo: map[int]bool{},
 		creados: map[int][]map[string]interface{}{}, enCursoPorInsc: map[int]int{},
 	}
 }
@@ -54,6 +58,9 @@ func configuracion(rpaId int, general float64, pesos [5]float64) *configuracionC
 }
 
 func (f *falsoCargue) TercerosPorDocumento(numeros []string) ([]terceroDocumento, error) {
+	if f.errTerceros != nil {
+		return nil, f.errTerceros
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.llamadasTercer++
@@ -96,6 +103,9 @@ func (f *falsoCargue) CrearDetalle(c map[string]interface{}) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.enCursoPorInsc[insc]--
+	if f.fallaTiempo[insc] {
+		return fmt.Errorf("%w (más de 10s)", errTiempoAgotado)
+	}
 	if f.falla[insc] {
 		return fmt.Errorf("falla simulada")
 	}
@@ -483,5 +493,99 @@ func TestCargueSnpSolicitudInvalida(t *testing.T) {
 	cuerpo, _ := json.Marshal(SolicitudCargueSnp{PeriodoId: 79, Filas: []FilaCargueSnp{fila(1, "AC1", "1", "", "", puntajes80), fila(2, "AC2", "2", "", "", puntajes80)}})
 	if resp := procesarCargueSnp(cuerpo, cfg, f, time.Now()); resp.Success || resp.Status != 400 {
 		t.Errorf("bloque demasiado grande: se esperaba 400, hubo %d", resp.Status)
+	}
+}
+
+// Una escritura que agota el tiempo es error_escritura (resultado incierto), no sin procesar.
+func TestCargueSnpEscrituraConTiempoAgotado(t *testing.T) {
+	f := nuevoFalso()
+	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
+	for i := 1; i <= 2; i++ {
+		f.terceros[strconv.Itoa(i)] = []int{i}
+		f.inscripciones[i] = []inscripcionCargue{{i * 10, i, 10}}
+		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, fmt.Sprintf("AC00000000000%d", i)})
+	}
+	f.fallaTiempo[20] = true
+	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{fila(1, "AC000000000001", "1", "", "", puntajes80), fila(2, "AC000000000002", "2", "", "", puntajes80)})
+	if r.Conteos[CatGuardada] != 1 || r.Conteos[CatErrorEscritura] != 1 || len(r.SinProcesar) != 0 {
+		t.Fatalf("conteos: %v sin procesar: %v", r.Conteos, r.SinProcesar)
+	}
+	d := detallesDe(r, 2)
+	if len(d) != 1 || !strings.Contains(d[0].Motivo, "tiempo agotado") || !strings.Contains(d[0].Motivo, "pudo haberse creado") {
+		t.Errorf("el motivo debe explicar que el resultado es incierto: %+v", d)
+	}
+}
+
+// Una consulta previa que agota el tiempo aborta el bloque sin escribir nada.
+func TestCargueSnpConsultaConTiempoAgotadoNoEscribe(t *testing.T) {
+	f := nuevoFalso()
+	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
+	f.errTerceros = fmt.Errorf("%w (más de 10s)", errTiempoAgotado)
+	cuerpo, _ := json.Marshal(SolicitudCargueSnp{PeriodoId: 79, Filas: []FilaCargueSnp{fila(1, "AC000000000001", "1", "", "", puntajes80)}})
+	resp := procesarCargueSnp(cuerpo, configPrueba(), f, time.Now())
+	if resp.Success || resp.Status != 502 || !strings.Contains(fmt.Sprint(resp.Message), "Tiempo agotado") || len(f.creados) != 0 {
+		t.Errorf("se esperaba 502 con aviso de tiempo agotado y sin escrituras: %+v", resp)
+	}
+}
+
+// El cliente HTTP propio corta una petición colgada y entiende las formas de respuesta del CRUD.
+func TestClienteHTTPCargueSnpTiempoYFormas(t *testing.T) {
+	lento := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/lento"):
+			select {
+			case <-lento:
+			case <-time.After(2 * time.Second):
+			}
+		case strings.HasPrefix(r.URL.Path, "/vacio"):
+			w.Write([]byte(`[{}]`))
+		case strings.HasPrefix(r.URL.Path, "/no-hay"):
+			w.Write([]byte(`{"Status":404,"Message":"not found"}`))
+		case strings.HasPrefix(r.URL.Path, "/error"):
+			w.Write([]byte(`{"Status":500,"Message":"se cayó"}`))
+		case strings.HasPrefix(r.URL.Path, "/datos"):
+			w.Write([]byte(`[{"Id":1},{}]`))
+		case strings.HasPrefix(r.URL.Path, "/detalle_evaluacion"):
+			w.WriteHeader(201)
+			w.Write([]byte(`{"Id":77}`))
+		default:
+			w.WriteHeader(500)
+			w.Write([]byte(`{"Message":"mal"}`))
+		}
+	}))
+	defer srv.Close()
+	defer close(lento)
+	c := &clientesHTTPCargueSnp{cfg: configCargueSnp{TimeoutPeticion: 80 * time.Millisecond}, http: &http.Client{Timeout: 80 * time.Millisecond}, evaluacion: srv.URL + "/"}
+
+	inicio := time.Now()
+	if _, err := c.lista(srv.URL + "/lento"); !esTiempoAgotado(err) {
+		t.Errorf("la consulta colgada debía dar tiempo agotado: %v", err)
+	}
+	if time.Since(inicio) > time.Second {
+		t.Errorf("tardó %s en cortar", time.Since(inicio))
+	}
+	if l, err := c.lista(srv.URL + "/vacio"); err != nil || len(l) != 0 {
+		t.Errorf("[{}] debe ser lista vacía: %v %v", l, err)
+	}
+	if l, err := c.lista(srv.URL + "/no-hay"); err != nil || len(l) != 0 {
+		t.Errorf("404 del CRUD debe ser lista vacía: %v %v", l, err)
+	}
+	if _, err := c.lista(srv.URL + "/error"); err == nil || esTiempoAgotado(err) {
+		t.Errorf("un error del servicio debe ser error, no tiempo agotado: %v", err)
+	}
+	if l, err := c.lista(srv.URL + "/datos"); err != nil || len(l) != 1 {
+		t.Errorf("debe ignorar los objetos vacíos: %v %v", l, err)
+	}
+	if err := c.CrearDetalle(map[string]interface{}{"InscripcionId": 1}); err != nil {
+		t.Errorf("la creación debía salir bien: %v", err)
+	}
+	c.evaluacion = srv.URL + "/lento/"
+	if err := c.CrearDetalle(map[string]interface{}{"InscripcionId": 1}); !esTiempoAgotado(err) {
+		t.Errorf("la escritura colgada debía dar tiempo agotado: %v", err)
+	}
+	c.evaluacion = srv.URL + "/otra/"
+	if err := c.CrearDetalle(map[string]interface{}{"InscripcionId": 1}); err == nil || esTiempoAgotado(err) {
+		t.Errorf("un 500 es error de escritura, no tiempo agotado: %v", err)
 	}
 }
