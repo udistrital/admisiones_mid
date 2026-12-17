@@ -15,19 +15,20 @@ import (
 // ---- doble de los CRUD ------------------------------------------------------------------------------------------
 
 type falsoCargue struct {
-	mu            sync.Mutex
-	terceros      map[string][]int
-	inscripciones map[int][]inscripcionCargue
-	pregrado      map[int]bool
-	fichas        []fichaCargue
-	catalogo      map[int]string
-	configs       map[int]*configuracionCargue
-	cargadas      map[int]map[int]bool
-	docs          map[int][]string
-	falla         map[int]bool
-	fallaTiempo   map[int]bool
-	errTerceros   error
-	retraso       time.Duration
+	mu              sync.Mutex
+	terceros        map[string][]int
+	inscripciones   map[int][]inscripcionCargue
+	pregrado        map[int]bool
+	fichas          []fichaCargue
+	catalogo        map[int]string
+	configs         map[int]*configuracionCargue
+	cargadas        map[int]map[int]bool
+	docs            map[int][]string
+	falla           map[int]bool
+	fallaTiempo     map[int]bool
+	retrasoConsulta time.Duration
+	errTerceros     error
+	retraso         time.Duration
 
 	creados        map[int][]map[string]interface{}
 	enCursoPorInsc map[int]int
@@ -79,7 +80,10 @@ func (f *falsoCargue) InscripcionesActivas(periodo int, personas []int) ([]inscr
 	}
 	return res, nil
 }
-func (f *falsoCargue) ProgramasPregrado() (map[int]bool, error)          { return f.pregrado, nil }
+func (f *falsoCargue) ProgramasPregrado() (map[int]bool, error) {
+	time.Sleep(f.retrasoConsulta)
+	return f.pregrado, nil
+}
 func (f *falsoCargue) FichasDelPeriodo(int) ([]fichaCargue, error)       { return f.fichas, nil }
 func (f *falsoCargue) CatalogoAbreviaciones(int) (map[int]string, error) { return f.catalogo, nil }
 func (f *falsoCargue) ConfiguracionCriterio(programa, _, _ int) (*configuracionCargue, error) {
@@ -587,5 +591,25 @@ func TestClienteHTTPCargueSnpTiempoYFormas(t *testing.T) {
 	c.evaluacion = srv.URL + "/otra/"
 	if err := c.CrearDetalle(map[string]interface{}{"InscripcionId": 1}); err == nil || esTiempoAgotado(err) {
 		t.Errorf("un 500 es error de escritura, no tiempo agotado: %v", err)
+	}
+}
+
+// Si las consultas previas ya agotaron el presupuesto, no se escribe nada y todo vuelve como sin procesar.
+func TestCargueSnpPresupuestoAgotadoEnLasConsultas(t *testing.T) {
+	f := nuevoFalso()
+	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
+	f.retrasoConsulta = 60 * time.Millisecond
+	f.terceros["1"] = []int{1}
+	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001"}}
+	cfg := configPrueba()
+	cfg.Presupuesto = 20 * time.Millisecond
+	r := ejecutar(t, f, cfg, []FilaCargueSnp{fila(1, "AC000000000001", "1", "", "", puntajes80), fila(2, "EK000000000002", "2", "", "", puntajes80)})
+	if len(r.SinProcesar) != 1 || r.SinProcesar[0] != 1 || len(f.creados) != 0 {
+		t.Errorf("sin procesar %v, escrituras %d", r.SinProcesar, len(f.creados))
+	}
+	// lo que se clasificó antes de consultar (prefijo desconocido) sí queda reportado
+	if r.Conteos[CatPrefijoDesconocido] != 1 {
+		t.Errorf("la fila EK debía quedar reportada: %v", r.Conteos)
 	}
 }

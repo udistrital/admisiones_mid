@@ -553,6 +553,16 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 		return respuesta502(err, "error: no se pudo consultar las inscripciones del periodo.")
 	}
 
+	// Si las consultas ya agotaron el presupuesto de tiempo, no se sigue: todo lo que falta queda sin procesar y el
+	// front reenvía el bloque. Nada se ha escrito todavía.
+	if time.Now().After(limite) {
+		for _, f := range filas {
+			acc.reporte.SinProcesar = append(acc.reporte.SinProcesar, f.Linea)
+		}
+		sort.Ints(acc.reporte.SinProcesar)
+		return finalizarReporte(acc)
+	}
+
 	// 4. Cada fila: por documento, o por SNP. Se arman los objetivos (fila, inscripción).
 	var objetivos []objetivoCargue
 	type pendiente struct {
@@ -690,6 +700,18 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	for i, p := range programas {
 		configPrograma[p] = configs[i]
 		cargadasPrograma[p] = cargadas[i]
+	}
+
+	if time.Now().After(limite) {
+		pendientes := map[int]bool{}
+		for _, o := range objetivos {
+			pendientes[o.Fila.Linea] = true
+		}
+		for l := range pendientes {
+			acc.reporte.SinProcesar = append(acc.reporte.SinProcesar, l)
+		}
+		sort.Ints(acc.reporte.SinProcesar)
+		return finalizarReporte(acc)
 	}
 
 	// 7. Decisión por inscripción: sin configuración, ya cargada, puntaje incompleto, o trabajo de escritura.
