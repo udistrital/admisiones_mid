@@ -8,8 +8,11 @@ package services
 // la ponderación del programa de esa inscripción.
 //
 // Reglas (ver la issue):
-//   - Cruce: primero por número de documento (sin mirar el tipo); si no aparece, por SNP. Si el SNP coincide con una
-//     inscripción de una persona con otro documento no se escribe: "pendiente de separación".
+//   - Cruce: primero por número de documento (sin mirar el tipo). Si no aparece y el SNP coincide exactamente con una
+//     ficha ICFES: (1) si el documento del archivo es el que la ficha guarda como documento del examen
+//     (NumeroIdentificacionIcfes, ignorando el valor de relleno <= 1) se escribe, con una nota; (2) si no, se compara
+//     el nombre del archivo con el NombreCompleto de la persona dueña (sin tildes, mayúsculas, sin importar el orden);
+//     si coincide se escribe, con una nota; (3) si tampoco, "pendiente de separación". No se buscan documentos inactivos.
 //   - Una fila puede caer en varias inscripciones de la misma persona (una por programa).
 //   - OBSERVACIONES con cualquier valor: la fila se aparta. Prefijo de SNP fuera de la lista configurada: se reporta.
 //   - Filas ya cargadas: no se recalculan (este servicio nunca desactiva ni modifica evaluaciones previas).
@@ -31,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/astaxie/beego"
 	"github.com/udistrital/utils_oas/request"
@@ -73,13 +77,15 @@ var areasSaber11 = []struct {
 }{{"PLC", 11}, {"PMA", 12}, {"PSC", 13}, {"PCN", 14}, {"PIN", 15}}
 
 const (
-	posSnpDef        = 0
-	posTipoDocDef    = 2
-	posDocumentoDef  = 3
-	posGlobalDef     = 10
-	posObservacDef   = 32
-	maxPuntajeArea   = 100.0
-	maxPuntajeGlobal = 500.0
+	posSnpDef           = 0
+	posTipoDocDef       = 2
+	posDocumentoDef     = 3
+	posGlobalDef        = 10
+	posObservacDef      = 32
+	posNombreDef        = 1
+	nombreColumnaNombre = "NOMBRE"
+	maxPuntajeArea      = 100.0
+	maxPuntajeGlobal    = 500.0
 )
 
 var (
@@ -210,6 +216,9 @@ type fichaCargue struct {
 	PersonaId     int
 	ProgramaId    int
 	Snp           string // en mayúsculas y sin espacios
+	// Documento con que se presentó el examen (NumeroIdentificacionIcfes), sin ceros a la izquierda; vacío si la ficha
+	// trae el valor de relleno (<= 1) o ninguno.
+	DocumentoIcfes string
 }
 
 type configuracionCargue struct {
@@ -229,6 +238,7 @@ type clientesCargueSnp interface {
 	ConfiguracionCriterio(programa, periodo, criterioId int) (*configuracionCargue, error)
 	InscripcionesConDetalleActivo(requisitoProgramaId int) (map[int]bool, error)
 	DocumentosDePersona(personaId int) ([]string, error)
+	NombresDePersonas(personas []int) (map[int]string, error)
 	CrearDetalle(cuerpo map[string]interface{}) error
 }
 
@@ -266,6 +276,7 @@ type filaCargue struct {
 	Snp       string // tal como viene (recortado)
 	SnpClave  string // mayúsculas, para cruzar
 	Documento string
+	Nombre    string // columna NOMBRE del archivo, tal como viene
 	Puntajes  puntajesFila
 }
 
@@ -346,13 +357,14 @@ func trozos(n, tam int) [][2]int {
 
 type indicesColumnas struct {
 	snp, tipoDoc, documento, global, observ int
+	nombre                                  int // -1 si el archivo no trae la columna
 	areas                                   map[string]int
 	minimo                                  int // columnas que debe tener cada fila
 }
 
 func resolverIndices(encabezado []string, cfg configCargueSnp) (indicesColumnas, error) {
 	idx := indicesColumnas{snp: posSnpDef, tipoDoc: posTipoDocDef, documento: posDocumentoDef, global: posGlobalDef,
-		observ: cfg.PosicionObservaciones, areas: map[string]int{}}
+		observ: cfg.PosicionObservaciones, nombre: posNombreDef, areas: map[string]int{}}
 	for _, a := range areasSaber11 {
 		idx.areas[a.Abreviacion] = a.PosicionDef
 	}
@@ -384,6 +396,10 @@ func resolverIndices(encabezado []string, cfg configCargueSnp) (indicesColumnas,
 		idx.tipoDoc = -1
 		if i, ok := pos[nombreColumnaTipoDoc]; ok {
 			idx.tipoDoc = i
+		}
+		idx.nombre = -1
+		if i, ok := pos[nombreColumnaNombre]; ok {
+			idx.nombre = i
 		}
 		for _, a := range areasSaber11 {
 			if idx.areas[a.Abreviacion], err = busca(a.Abreviacion); err != nil {
@@ -471,7 +487,8 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 		if linea == 0 {
 			linea = i + 1
 		}
-		fila := filaCargue{Linea: linea, Snp: columna(f.Columnas, idx.snp), Documento: columna(f.Columnas, idx.documento)}
+		fila := filaCargue{Linea: linea, Snp: columna(f.Columnas, idx.snp), Documento: columna(f.Columnas, idx.documento),
+			Nombre: columna(f.Columnas, idx.nombre)}
 		fila.SnpClave = strings.ToUpper(fila.Snp)
 		if len(f.Columnas) < idx.minimo {
 			acc.fila(fila, CatFilaInvalida, fmt.Sprintf("tiene %d columnas y se esperaban al menos %d", len(f.Columnas), idx.minimo))
@@ -590,6 +607,7 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 	type pendiente struct {
 		fila     filaCargue
 		personas []int
+		fichas   map[int][]fichaCargue // por persona dueña, sus fichas con el SNP de la fila
 	}
 	var pendientes []pendiente
 	for _, f := range filas {
@@ -623,9 +641,9 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 				objetivos = append(objetivos, objetivoCargue{Fila: f, Inscripcion: ins, Nota: nota})
 			}
 		default:
-			duenos := map[int]bool{}
+			duenos := map[int][]fichaCargue{}
 			for _, fc := range fichasPorSnp[f.SnpClave] {
-				duenos[fc.PersonaId] = true
+				duenos[fc.PersonaId] = append(duenos[fc.PersonaId], fc)
 			}
 			if len(duenos) == 0 {
 				acc.fila(f, CatNoEncontrada, "ni el documento ni el SNP corresponden a una inscripción de pregrado del periodo")
@@ -636,9 +654,79 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 				ids = append(ids, p)
 			}
 			sort.Ints(ids)
-			pendientes = append(pendientes, pendiente{fila: f, personas: ids})
+			pendientes = append(pendientes, pendiente{fila: f, personas: ids, fichas: duenos})
 		}
 	}
+
+	// 4a. El SNP coincide con una ficha y el documento no: (1) documento de la ficha igual al del archivo; (2) nombre.
+	objetivosPorFicha := func(p pendiente, persona int, nota string) {
+		for _, fc := range p.fichas[persona] {
+			objetivos = append(objetivos, objetivoCargue{Fila: p.fila,
+				Inscripcion: inscripcionCargue{Id: fc.InscripcionId, PersonaId: fc.PersonaId, ProgramaId: fc.ProgramaId}, Nota: nota})
+		}
+	}
+	var porNombre, restantes []pendiente
+	personasConNombre := map[int]bool{}
+	for _, p := range pendientes {
+		doc := normalizarDocumento(p.fila.Documento)
+		var coinciden []int
+		for _, persona := range p.personas {
+			for _, fc := range p.fichas[persona] {
+				if doc != "" && pregrado[fc.ProgramaId] && fc.DocumentoIcfes != "" && normalizarDocumento(fc.DocumentoIcfes) == doc {
+					coinciden = append(coinciden, persona)
+					break
+				}
+			}
+		}
+		switch {
+		case len(coinciden) == 1:
+			objetivosPorFicha(p, coinciden[0], "documento del examen distinto del actual; se identificó por SNP y documento de la ficha ICFES")
+		case len(coinciden) == 0 && normalizarNombre(p.fila.Nombre) != "":
+			porNombre = append(porNombre, p)
+			for _, persona := range p.personas {
+				personasConNombre[persona] = true
+			}
+		default:
+			restantes = append(restantes, p)
+		}
+	}
+	nombres := map[int]string{}
+	if len(personasConNombre) > 0 {
+		lista := make([]int, 0, len(personasConNombre))
+		for persona := range personasConNombre {
+			lista = append(lista, persona)
+		}
+		sort.Ints(lista)
+		partes := trozos(len(lista), cfg.TrozoConsulta)
+		resultados := make([]map[int]string, len(partes))
+		errores := make([]error, len(partes))
+		ejecutarEnParalelo(len(partes), cfg.Trabajadores, func(i int) {
+			resultados[i], errores[i] = cli.NombresDePersonas(lista[partes[i][0]:partes[i][1]])
+		})
+		for i := range partes {
+			if errores[i] != nil {
+				return respuesta502(errores[i], "error: no se pudo consultar los nombres de las personas.")
+			}
+			for id, n := range resultados[i] {
+				nombres[id] = n
+			}
+		}
+	}
+	for _, p := range porNombre {
+		nombreArchivo := normalizarNombre(p.fila.Nombre)
+		var coinciden []int
+		for _, persona := range p.personas {
+			if normalizarNombre(nombres[persona]) == nombreArchivo {
+				coinciden = append(coinciden, persona)
+			}
+		}
+		if len(coinciden) == 1 {
+			objetivosPorFicha(p, coinciden[0], "documento del examen distinto del actual, se identificó por SNP y nombre")
+		} else {
+			restantes = append(restantes, p)
+		}
+	}
+	pendientes = restantes
 
 	// 4b. Pendientes de separación: documento(s) de la persona dueña de la inscripción hallada por SNP.
 	docsPersona := map[int][]string{}
@@ -667,6 +755,9 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 		}
 		docs = sinRepetidos(docs)
 		motivo := "el SNP corresponde a una inscripción de pregrado cuya persona tiene otro documento"
+		if normalizarNombre(p.fila.Nombre) != "" {
+			motivo += " y otro nombre"
+		}
 		if len(docs) == 0 {
 			motivo += " (no se pudo leer el documento de esa persona)"
 		}
@@ -835,6 +926,56 @@ func finalizarReporte(acc *acumulador) requestresponse.APIResponse {
 		return a.ProgramaId < b.ProgramaId
 	})
 	return requestresponse.APIResponseDTO(true, 200, acc.reporte)
+}
+
+// documentoDeExamen deja el documento que la ficha guarda del examen como texto sin ceros a la izquierda; el valor de
+// relleno que escribía el flujo antiguo (1) o ninguno se devuelve vacío.
+func documentoDeExamen(v interface{}) string {
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if err != nil {
+			return ""
+		}
+		n = f
+	default:
+		return ""
+	}
+	if n <= 1 {
+		return ""
+	}
+	return strconv.FormatFloat(n, 'f', 0, 64)
+}
+
+// normalizarDocumento deja solo letras y dígitos en mayúsculas y sin ceros a la izquierda, para comparar el documento
+// del archivo con el de la ficha.
+func normalizarDocumento(d string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(d) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimLeft(b.String(), "0")
+}
+
+var sinTildes = strings.NewReplacer(
+	"Á", "A", "À", "A", "Ä", "A", "Â", "A", "É", "E", "È", "E", "Ë", "E", "Ê", "E",
+	"Í", "I", "Ì", "I", "Ï", "I", "Î", "I", "Ó", "O", "Ò", "O", "Ö", "O", "Ô", "O",
+	"Ú", "U", "Ù", "U", "Ü", "U", "Û", "U", "Ñ", "N", "Ç", "C",
+)
+
+// normalizarNombre: mayúsculas, sin tildes ni apóstrofos, solo letras y dígitos, y las palabras ordenadas, de modo
+// que el orden de nombres y apellidos no importe. Devuelve vacío si no queda ninguna palabra.
+func normalizarNombre(n string) string {
+	n = sinTildes.Replace(strings.ToUpper(n))
+	n = strings.NewReplacer("'", "", "’", "", "`", "", "´", "").Replace(n)
+	palabras := strings.FieldsFunc(n, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	sort.Strings(palabras)
+	return strings.Join(palabras, " ")
 }
 
 func sinRepetidos(l []string) []string {
@@ -1284,7 +1425,8 @@ func (c *clientesHTTPCargueSnp) FichasDelPeriodo(periodo int) ([]fichaCargue, er
 			programa, ok3 := entero(ins["ProgramaAcademicoId"])
 			snp := strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", r["CodigoIcfes"])))
 			if ok1 && ok2 && ok3 && snp != "" && snp != "<NIL>" {
-				res = append(res, fichaCargue{InscripcionId: id, PersonaId: persona, ProgramaId: programa, Snp: snp})
+				res = append(res, fichaCargue{InscripcionId: id, PersonaId: persona, ProgramaId: programa, Snp: snp,
+					DocumentoIcfes: documentoDeExamen(r["NumeroIdentificacionIcfes"])})
 			}
 		}
 		return res, nil
@@ -1368,6 +1510,27 @@ func (c *clientesHTTPCargueSnp) DocumentosDePersona(personaId int) ([]string, er
 	for _, r := range l {
 		if n := strings.TrimSpace(fmt.Sprintf("%v", r["Numero"])); n != "" {
 			res = append(res, n)
+		}
+	}
+	return res, nil
+}
+
+func (c *clientesHTTPCargueSnp) NombresDePersonas(personas []int) (map[int]string, error) {
+	res := map[int]string{}
+	if len(personas) == 0 {
+		return res, nil
+	}
+	ids := make([]string, len(personas))
+	for i, p := range personas {
+		ids[i] = strconv.Itoa(p)
+	}
+	l, err := c.lista(c.terceros + "tercero?limit=0&query=Activo:true,Id__in:" + strings.Join(ids, "|"))
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range l {
+		if id, ok := entero(r["Id"]); ok {
+			res[id] = strings.TrimSpace(fmt.Sprintf("%v", r["NombreCompleto"]))
 		}
 	}
 	return res, nil

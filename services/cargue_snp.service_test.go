@@ -24,6 +24,7 @@ type falsoCargue struct {
 	configs         map[int]*configuracionCargue
 	cargadas        map[int]map[int]bool
 	docs            map[int][]string
+	nombres         map[int]string
 	falla           map[int]bool
 	fallaTiempo     map[int]bool
 	retrasoConsulta time.Duration
@@ -93,6 +94,15 @@ func (f *falsoCargue) InscripcionesConDetalleActivo(rpa int) (map[int]bool, erro
 	return f.cargadas[rpa], nil
 }
 func (f *falsoCargue) DocumentosDePersona(id int) ([]string, error) { return f.docs[id], nil }
+func (f *falsoCargue) NombresDePersonas(ids []int) (map[int]string, error) {
+	res := map[int]string{}
+	for _, id := range ids {
+		if n, ok := f.nombres[id]; ok {
+			res[id] = n
+		}
+	}
+	return res, nil
+}
 func (f *falsoCargue) CrearDetalle(c map[string]interface{}) error {
 	insc := c["InscripcionId"].(int)
 	f.mu.Lock()
@@ -178,23 +188,23 @@ func TestCargueSnpUnaFilaPorCategoria(t *testing.T) {
 	// persona 1: dos inscripciones de pregrado en programas distintos
 	f.terceros["1001"] = []int{1}
 	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}, {12, 1, 20}}
-	f.fichas = append(f.fichas, fichaCargue{11, 1, 10, "AC000000000001"}, fichaCargue{12, 1, 20, "AC000000000001"})
+	f.fichas = append(f.fichas, fichaCargue{11, 1, 10, "AC000000000001", ""}, fichaCargue{12, 1, 20, "AC000000000001", ""})
 	// persona 2: el SNP del archivo es el de la ficha de la persona 3
 	f.terceros["1002"] = []int{2}
 	f.inscripciones[2] = []inscripcionCargue{{21, 2, 10}}
-	f.fichas = append(f.fichas, fichaCargue{21, 2, 10, "AC000000000002"})
+	f.fichas = append(f.fichas, fichaCargue{21, 2, 10, "AC000000000002", ""})
 	// persona 3: programa sin configuración
 	f.terceros["1003"] = []int{3}
 	f.inscripciones[3] = []inscripcionCargue{{31, 3, 30}}
-	f.fichas = append(f.fichas, fichaCargue{31, 3, 30, "AC000000000099"})
+	f.fichas = append(f.fichas, fichaCargue{31, 3, 30, "AC000000000099", ""})
 	// persona 4: ya cargada
 	f.terceros["1004"] = []int{4}
 	f.inscripciones[4] = []inscripcionCargue{{41, 4, 10}}
-	f.fichas = append(f.fichas, fichaCargue{41, 4, 10, "AC000000000004"})
+	f.fichas = append(f.fichas, fichaCargue{41, 4, 10, "AC000000000004", ""})
 	f.cargadas[1000] = map[int]bool{41: true}
 	// persona 5: el documento del archivo no está en terceros, pero el SNP es de una inscripción de otra persona
 	f.inscripciones[5] = []inscripcionCargue{{51, 5, 10}}
-	f.fichas = append(f.fichas, fichaCargue{51, 5, 10, "AC000000000005"})
+	f.fichas = append(f.fichas, fichaCargue{51, 5, 10, "AC000000000005", ""})
 	f.docs[5] = []string{"9005", "9006"}
 	// persona 11 y 12 comparten el documento 1011: ambiguo
 	f.terceros["1011"] = []int{111, 112}
@@ -206,14 +216,14 @@ func TestCargueSnpUnaFilaPorCategoria(t *testing.T) {
 	// persona 13: prefijo VG aceptado
 	f.terceros["1013"] = []int{13}
 	f.inscripciones[13] = []inscripcionCargue{{131, 13, 10}}
-	f.fichas = append(f.fichas, fichaCargue{131, 13, 10, "VG000000000013"})
+	f.fichas = append(f.fichas, fichaCargue{131, 13, 10, "VG000000000013", ""})
 	// persona 14: solo tiene inscripción de posgrado (programa 99, no es de pregrado)
 	f.terceros["1014"] = []int{14}
 	f.inscripciones[14] = []inscripcionCargue{{141, 14, 99}}
 	// persona 10: fila repetida con los mismos puntajes
 	f.terceros["1010"] = []int{10}
 	f.inscripciones[10] = []inscripcionCargue{{101, 10, 10}}
-	f.fichas = append(f.fichas, fichaCargue{101, 10, 10, "AC000000000010"})
+	f.fichas = append(f.fichas, fichaCargue{101, 10, 10, "AC000000000010", ""})
 
 	filas := []FilaCargueSnp{
 		{Linea: 1, Columnas: append([]string{"CODREGSNP", "NOMBRE", "TIPODOCIDE", "NODOCIDENT"}, make([]string, 29)...)}, // encabezado
@@ -300,7 +310,7 @@ func TestCargueSnpProgramaSinConfiguracionNoDetieneOtros(t *testing.T) {
 	f.terceros["1"], f.terceros["2"] = []int{1}, []int{2}
 	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
 	f.inscripciones[2] = []inscripcionCargue{{21, 2, 30}} // programa 30 sin configuración
-	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001"}, {21, 2, 30, "AC000000000002"}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", ""}, {21, 2, 30, "AC000000000002", ""}}
 	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{
 		fila(1, "AC000000000001", "1", "", "", puntajes80),
 		fila(2, "AC000000000002", "2", "", "", puntajes80),
@@ -317,7 +327,7 @@ func TestCargueSnpNotaDeDesacuerdoDeSnp(t *testing.T) {
 	f.terceros["1002"] = []int{2}
 	f.inscripciones[2] = []inscripcionCargue{{21, 2, 10}}
 	f.inscripciones[3] = []inscripcionCargue{{31, 3, 10}}
-	f.fichas = []fichaCargue{{21, 2, 10, "AC000000000002"}, {31, 3, 10, "AC000000000099"}}
+	f.fichas = []fichaCargue{{21, 2, 10, "AC000000000002", ""}, {31, 3, 10, "AC000000000099", ""}}
 	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{fila(1, "AC000000000099", "1002", "", "", puntajes80)})
 	if r.Conteos[CatGuardada] != 1 {
 		t.Fatalf("se esperaba 1 guardada: %v", r.Conteos)
@@ -334,7 +344,7 @@ func TestCargueSnpPuntajeIncompletoNoSeEscribe(t *testing.T) {
 	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
 	f.terceros["1"] = []int{1}
 	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
-	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001"}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", ""}}
 	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{fila(1, "AC000000000001", "1", "", "", [5]string{"60", "70", "80", "90", ""})})
 	if r.Conteos[CatFilaInvalida] != 1 || len(f.creados) != 0 {
 		t.Errorf("un puntaje que el programa pondera y falta no debe calcular una nota: %v", r.Conteos)
@@ -346,7 +356,7 @@ func TestCargueSnpPrefijosConfigurables(t *testing.T) {
 	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
 	f.terceros["1"] = []int{1}
 	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
-	f.fichas = []fichaCargue{{11, 1, 10, "EK000000000001"}}
+	f.fichas = []fichaCargue{{11, 1, 10, "EK000000000001", ""}}
 	// por defecto EK no se acepta
 	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{fila(1, "EK000000000001", "1", "", "", puntajes80)})
 	if r.Conteos[CatPrefijoDesconocido] != 1 {
@@ -367,7 +377,7 @@ func TestCargueSnpMismaInscripcionPorDosDocumentos(t *testing.T) {
 	// una persona figura con dos documentos (TI y CC) y el archivo trae una fila por cada uno
 	f.terceros["2001"], f.terceros["2002"] = []int{20}, []int{20}
 	f.inscripciones[20] = []inscripcionCargue{{201, 20, 10}}
-	f.fichas = []fichaCargue{{201, 20, 10, "AC000000000020"}}
+	f.fichas = []fichaCargue{{201, 20, 10, "AC000000000020", ""}}
 	iguales := ejecutar(t, f, configPrueba(), []FilaCargueSnp{
 		fila(1, "AC000000000020", "2001", "", "", puntajes80), fila(2, "AC000000000021", "2002", "", "", puntajes80)})
 	if iguales.Conteos[CatGuardada] != 1 || iguales.RepetidasIguales != 1 {
@@ -390,7 +400,7 @@ func TestCargueSnpErrorDeEscrituraSeReporta(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		f.terceros[strconv.Itoa(i)] = []int{i}
 		f.inscripciones[i] = []inscripcionCargue{{i * 10, i, 10}}
-		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, fmt.Sprintf("AC00000000000%d", i)})
+		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, fmt.Sprintf("AC00000000000%d", i), ""})
 	}
 	f.falla[20] = true
 	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{fila(1, "AC000000000001", "1", "", "", puntajes80), fila(2, "AC000000000002", "2", "", "", puntajes80)})
@@ -411,7 +421,7 @@ func TestCargueSnpConcurrenciaUnaEscrituraPorInscripcion(t *testing.T) {
 		f.terceros[doc] = []int{i}
 		f.inscripciones[i] = []inscripcionCargue{{i * 10, i, 10}}
 		snp := fmt.Sprintf("AC%012d", i)
-		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, snp})
+		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, snp, ""})
 		filas = append(filas, fila(i, snp, doc, "", "", puntajes80))
 		if i%4 == 0 { // una de cada cuatro viene repetida, igual
 			filas = append(filas, fila(1000+i, snp, doc, "", "", puntajes80))
@@ -447,7 +457,7 @@ func TestCargueSnpPresupuestoDeTiempo(t *testing.T) {
 		f.terceros[doc] = []int{i}
 		f.inscripciones[i] = []inscripcionCargue{{i * 10, i, 10}}
 		snp := fmt.Sprintf("AC%012d", i)
-		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, snp})
+		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, snp, ""})
 		filas = append(filas, fila(i, snp, doc, "", "", puntajes80))
 	}
 	cfg := configPrueba()
@@ -467,7 +477,7 @@ func TestCargueSnpEncabezadoPorNombre(t *testing.T) {
 	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
 	f.terceros["1"] = []int{1}
 	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
-	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001"}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", ""}}
 	// columnas en otro orden y con observaciones vacías
 	enc := []string{"OBSERVACIONES", "GLOBAL", "PLC", "PMA", "PSC", "PCN", "PIN", "NODOCIDENT", "CODREGSNP"}
 	cuerpo, _ := json.Marshal(SolicitudCargueSnp{PeriodoId: 79, Encabezado: enc, Filas: []FilaCargueSnp{
@@ -508,7 +518,7 @@ func TestCargueSnpEscrituraConTiempoAgotado(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		f.terceros[strconv.Itoa(i)] = []int{i}
 		f.inscripciones[i] = []inscripcionCargue{{i * 10, i, 10}}
-		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, fmt.Sprintf("AC00000000000%d", i)})
+		f.fichas = append(f.fichas, fichaCargue{i * 10, i, 10, fmt.Sprintf("AC00000000000%d", i), ""})
 	}
 	f.fallaTiempo[20] = true
 	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{fila(1, "AC000000000001", "1", "", "", puntajes80), fila(2, "AC000000000002", "2", "", "", puntajes80)})
@@ -602,7 +612,7 @@ func TestCargueSnpPresupuestoAgotadoEnLasConsultas(t *testing.T) {
 	f.retrasoConsulta = 60 * time.Millisecond
 	f.terceros["1"] = []int{1}
 	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
-	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001"}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", ""}}
 	cfg := configPrueba()
 	cfg.Presupuesto = 20 * time.Millisecond
 	r := ejecutar(t, f, cfg, []FilaCargueSnp{fila(1, "AC000000000001", "1", "", "", puntajes80), fila(2, "EK000000000002", "2", "", "", puntajes80)})
@@ -621,7 +631,7 @@ func TestCargueSnpValoresSinObservacionConfigurables(t *testing.T) {
 	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
 	f.terceros["1"] = []int{1}
 	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
-	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001"}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", ""}}
 	cfg := configPrueba()
 	cfg.SinObservacion = map[string]bool{"PUBLICADO": true}
 	r := ejecutar(t, f, cfg, []FilaCargueSnp{fila(1, "AC000000000001", "1", "publicado", "", puntajes80), fila(2, "AC000000000002", "2", "otra cosa", "", puntajes80)})
@@ -641,5 +651,106 @@ func TestCargueSnpColumnaObservacionesConfigurable(t *testing.T) {
 	idx, err := resolverIndices(enc, cfg)
 	if err != nil || idx.observ != 8 {
 		t.Errorf("con encabezado debía buscar NOVEDAD por nombre: %v %v", idx.observ, err)
+	}
+}
+
+// filaConNombre arma una fila como `fila` pero con el nombre del archivo en la columna NOMBRE.
+func filaConNombre(linea int, snp, doc, nombre string) FilaCargueSnp {
+	f := fila(linea, snp, doc, "", "300", puntajes80)
+	f.Columnas[1] = nombre
+	return f
+}
+
+func TestCargueSnpDocumentoDeLaFichaIdentificaLaFila(t *testing.T) {
+	f := nuevoFalso()
+	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
+	// la persona 1 tiene hoy otro documento; la ficha guarda el del examen (el que trae el archivo)
+	f.terceros["9001"] = []int{1}
+	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", "5555"}}
+	// la persona 2: ficha con el valor de relleno: no sirve para identificar
+	f.inscripciones[2] = []inscripcionCargue{{21, 2, 10}}
+	f.fichas = append(f.fichas, fichaCargue{21, 2, 10, "AC000000000002", ""})
+	f.docs[2] = []string{"9002"}
+	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{
+		filaConNombre(1, "AC000000000001", "05555", "CUALQUIER NOMBRE"), // el documento con ceros a la izquierda sigue coincidiendo
+		filaConNombre(2, "AC000000000002", "1", ""),                     // el relleno (1) de la ficha nunca coincide
+	})
+	if r.Conteos[CatGuardada] != 1 || r.Conteos[CatPendienteSeparacion] != 1 {
+		t.Fatalf("conteos inesperados: %v", r.Conteos)
+	}
+	d := detallesDe(r, 1)
+	if len(d) != 1 || d[0].InscripcionId != 11 || !strings.Contains(d[0].Nota, "documento de la ficha") {
+		t.Errorf("la línea 1 debía escribirse por el documento de la ficha con nota: %+v", d)
+	}
+	if got := nota(t, f, 11); got != 80 {
+		t.Errorf("nota %v, esperada 80", got)
+	}
+}
+
+func TestCargueSnpIdentificaPorSnpYNombre(t *testing.T) {
+	f := nuevoFalso()
+	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
+	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", "5555"}}
+	f.nombres = map[int]string{1: "María Fernanda Pérez Gómez"}
+	f.docs[1] = []string{"9001"}
+	f.inscripciones[2] = []inscripcionCargue{{21, 2, 10}}
+	f.fichas = append(f.fichas, fichaCargue{21, 2, 10, "AC000000000002", "6666"})
+	f.nombres[2] = "Juan Carlos Rojas"
+	f.docs[2] = []string{"9002"}
+	r := ejecutar(t, f, configPrueba(), []FilaCargueSnp{
+		filaConNombre(1, "AC000000000001", "7777", "PEREZ GOMEZ, MARIA FERNANDA"), // mismo nombre, otro orden, sin tildes
+		filaConNombre(2, "AC000000000002", "7778", "OTRA PERSONA DISTINTA"),       // otro nombre
+	})
+	if r.Conteos[CatGuardada] != 1 || r.Conteos[CatPendienteSeparacion] != 1 {
+		t.Fatalf("conteos inesperados: %v", r.Conteos)
+	}
+	d := detallesDe(r, 1)
+	if len(d) != 1 || !strings.Contains(d[0].Nota, "SNP y nombre") {
+		t.Errorf("la línea 1 debía escribirse con la nota de SNP y nombre: %+v", d)
+	}
+	p := detallesDe(r, 2)
+	if len(p) != 1 || p[0].Categoria != CatPendienteSeparacion || len(p[0].DocumentosInscripcion) != 1 || p[0].DocumentosInscripcion[0] != "9002" ||
+		!strings.Contains(p[0].Motivo, "otro nombre") {
+		t.Errorf("la línea 2 debía quedar pendiente con el documento de la dueña: %+v", p)
+	}
+}
+
+func TestCargueSnpSinColumnaNombreNoSePuedeComparar(t *testing.T) {
+	f := nuevoFalso()
+	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
+	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001", "5555"}}
+	f.nombres = map[int]string{1: "ANA PEREZ"}
+	enc := []string{"CODREGSNP", "NODOCIDENT", "GLOBAL", "PLC", "PMA", "PSC", "PCN", "PIN", "OBSERVACIONES"}
+	cuerpo, _ := json.Marshal(SolicitudCargueSnp{PeriodoId: 79, Encabezado: enc, Filas: []FilaCargueSnp{
+		{Linea: 2, Columnas: []string{"AC000000000001", "7777", "300", "80", "80", "80", "80", "80", ""}}}})
+	resp := procesarCargueSnp(cuerpo, configPrueba(), f, time.Now())
+	if !resp.Success || resp.Data.(ReporteCargueSnp).Conteos[CatPendienteSeparacion] != 1 {
+		t.Fatalf("sin columna NOMBRE debía quedar pendiente: %+v", resp)
+	}
+}
+
+func TestNormalizacionesDelCruce(t *testing.T) {
+	if normalizarNombre("  Pérez-Gómez,  Ana María ") != normalizarNombre("ANA MARIA PEREZ GOMEZ") {
+		t.Errorf("el nombre no se normalizó igual: %q", normalizarNombre("  Pérez-Gómez,  Ana María "))
+	}
+	if normalizarNombre("Ñandú D'Angelo") != normalizarNombre("DANGELO NANDU") {
+		t.Errorf("ñ y apóstrofo: %q", normalizarNombre("Ñandú D'Angelo"))
+	}
+	if normalizarNombre("ANA PEREZ") == normalizarNombre("ANA MARIA PEREZ") {
+		t.Errorf("un nombre con una palabra de menos no debe coincidir")
+	}
+	if normalizarNombre("  , ") != "" {
+		t.Errorf("sin palabras debe quedar vacío")
+	}
+	if normalizarDocumento(" 00-1.234 ") != "1234" || normalizarDocumento("000") != "" {
+		t.Errorf("documento: %q %q", normalizarDocumento(" 00-1.234 "), normalizarDocumento("000"))
+	}
+	for entrada, esperado := range map[interface{}]string{float64(1): "", float64(0): "", float64(1022334455): "1022334455", "5555": "5555", nil: "", "x": ""} {
+		if got := documentoDeExamen(entrada); got != esperado {
+			t.Errorf("documentoDeExamen(%v) = %q, esperado %q", entrada, got, esperado)
+		}
 	}
 }

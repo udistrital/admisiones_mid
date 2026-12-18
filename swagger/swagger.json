@@ -285,7 +285,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Carga un bloque de filas del archivo de PRISMA (SNP). Cada fila se cruza por documento y, si no aparece, por SNP, y se escribe en cada inscripción de pregrado de la persona en el periodo con la ponderación de su programa. Devuelve el reporte por categorías y el detalle de las filas no guardadas.",
+                "description": "Carga un bloque de filas del archivo de PRISMA (SNP). Cada fila se cruza por documento; si no aparece y el SNP coincide con una ficha, se identifica por el documento del examen guardado en la ficha o, si no, por el nombre, y se deja en pendiente de separación si ninguno coincide. Se escribe en cada inscripción de pregrado de la persona en el periodo con la ponderación de su programa. Devuelve el reporte por categorías y el detalle de las filas no guardadas.",
                 "operationId": "AdmisionController.PostCargueSnp",
                 "parameters": [
                     {
