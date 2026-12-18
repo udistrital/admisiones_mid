@@ -23,6 +23,7 @@ func (c *AdmisionController) URLMapping() {
 	c.Mapping("GetAspirantesByPeriodoByProyecto", c.GetAspirantesByPeriodoByProyecto)
 	c.Mapping("SoporteConfiguracion", c.SoporteConfiguracion)
 	c.Mapping("PostEvaluacionAspirantes", c.PostEvaluacionAspirantes)
+	c.Mapping("PostCargueSnp", c.PostCargueSnp)
 	c.Mapping("GetEvaluacionAspirantes", c.GetEvaluacionAspirantes)
 	c.Mapping("PutNotaFinalAspirantes", c.PutNotaFinalAspirantes)
 	c.Mapping("CriteriosSubcriterios", c.CriteriosSubcriterios)
@@ -115,6 +116,23 @@ func (c *AdmisionController) PostEvaluacionAspirantes() {
 	data := c.Ctx.Input.RequestBody
 
 	respuesta := services.RegistrarEvaluaciones(data)
+	c.Ctx.Output.SetStatus(respuesta.Status)
+	c.Data["json"] = respuesta
+	c.ServeJSON()
+}
+
+// PostCargueSnp ...
+// @Title PostCargueSnp
+// @Description Carga un bloque de filas del archivo de PRISMA (SNP). Cada fila se cruza por documento; si no aparece y el SNP coincide con una ficha, se identifica por el documento del examen guardado en la ficha o, si no, por el nombre, y se deja en pendiente de separación si ninguno coincide. Se escribe en cada inscripción de pregrado de la persona en el periodo con la ponderación de su programa. Devuelve el reporte por categorías y el detalle de las filas no guardadas.
+// @Param   body        body    {}  true        "PeriodoId, Encabezado (opcional) y Filas [{Linea, Columnas}]"
+// @Success 200 {}
+// @Failure 400 body is empty o inválido
+// @Failure 502 un servicio consultado no respondió
+// @router /cargue-snp [post]
+func (c *AdmisionController) PostCargueSnp() {
+	defer errorhandler.HandlePanic(&c.Controller)
+
+	respuesta := services.RegistrarCargueSnp(c.Ctx.Input.RequestBody)
 	c.Ctx.Output.SetStatus(respuesta.Status)
 	c.Data["json"] = respuesta
 	c.ServeJSON()

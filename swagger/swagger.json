@@ -2,7 +2,7 @@
     "swagger": "2.0",
     "info": {
         "title": "beego Test API",
-        "description": "beego has a very cool tools to autogenerate documents for your API\n",
+        "description": "beego has a very cool tools to autogenerate documents for your API",
         "version": "1.0.0",
         "termsOfService": "http://beego.me/",
         "contact": {
@@ -20,7 +20,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Agregar CriterioIcfes\n\u003cbr\u003e",
+                "description": "Agregar CriterioIcfes",
                 "operationId": "AdmisionController.PostCriterioIcfes",
                 "parameters": [
                     {
@@ -48,7 +48,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista\n\u003cbr\u003e",
+                "description": "get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista",
                 "operationId": "AdmisionController.ListadoAdmitidos",
                 "parameters": [
                     {
@@ -91,7 +91,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get proyecto curriculares de facultad\n\u003cbr\u003e",
+                "description": "get proyecto curriculares de facultad",
                 "operationId": "AdmisionController.GetAcademicoAspirantesInscritos",
                 "responses": {
                     "200": {
@@ -108,7 +108,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get Aspirantes by id_periodo and id_proyecto\n\u003cbr\u003e",
+                "description": "get Aspirantes by id_periodo and id_proyecto",
                 "operationId": "AdmisionController.GetAspirantesByPeriodoByProyecto",
                 "parameters": [
                     {
@@ -136,7 +136,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get Lista estados aspirantes de proyectos activos\n\u003cbr\u003e",
+                "description": "get Lista estados aspirantes de proyectos activos",
                 "operationId": "AdmisionController.GetListaAspirantesPorProyectosActivos",
                 "parameters": [
                     {
@@ -173,7 +173,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get aspirantes con evaluacion por criterio general\n\u003cbr\u003e",
+                "description": "get aspirantes con evaluacion por criterio general",
                 "operationId": "AdmisionController.GetAspirantesConEvaluacion",
                 "parameters": [
                     {
@@ -215,7 +215,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get Lista estados aspirantes by id_periodo id_nivel id_proyecto and tipo_lista\n\u003cbr\u003e",
+                "description": "get Lista estados aspirantes by id_periodo id_nivel id_proyecto and tipo_lista",
                 "operationId": "AdmisionController.GetListaAspirantesPor",
                 "parameters": [
                     {
@@ -257,7 +257,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Se calcula la nota final de cada aspirante\n\u003cbr\u003e",
+                "description": "Se calcula la nota final de cada aspirante",
                 "operationId": "AdmisionController.PutNotaFinalAspirantes",
                 "parameters": [
                     {
@@ -280,12 +280,43 @@
                 }
             }
         },
+        "/admision/cargue-snp": {
+            "post": {
+                "tags": [
+                    "admision"
+                ],
+                "description": "Carga un bloque de filas del archivo de PRISMA (SNP). Cada fila se cruza por documento; si no aparece y el SNP coincide con una ficha, se identifica por el documento del examen guardado en la ficha o, si no, por el nombre, y se deja en pendiente de separación si ninguno coincide. Se escribe en cada inscripción de pregrado de la persona en el periodo con la ponderación de su programa. Devuelve el reporte por categorías y el detalle de las filas no guardadas.",
+                "operationId": "AdmisionController.PostCargueSnp",
+                "parameters": [
+                    {
+                        "in": "body",
+                        "name": "body",
+                        "description": "PeriodoId, Encabezado (opcional) y Filas [{Linea, Columnas}]",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/{}"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "{}"
+                    },
+                    "400": {
+                        "description": "body is empty o inválido"
+                    },
+                    "502": {
+                        "description": "un servicio consultado no respondió"
+                    }
+                }
+            }
+        },
         "/admision/criterio": {
             "get": {
                 "tags": [
                     "admision"
                 ],
-                "description": "Consultar los criterios y subcriterios\n\u003cbr\u003e",
+                "description": "Consultar los criterios y subcriterios",
                 "operationId": "AdmisionController.CriteriosSubcriterios",
                 "responses": {
                     "200": {
@@ -302,7 +333,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Agregar PostCuposAdmision\n\u003cbr\u003e",
+                "description": "Agregar PostCuposAdmision",
                 "operationId": "AdmisionController.PostCuposAdmision",
                 "parameters": [
                     {
@@ -330,7 +361,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get DependenciaId por Vinculacion de tercero, verificando cargo\n\u003cbr\u003e",
+                "description": "get DependenciaId por Vinculacion de tercero, verificando cargo",
                 "operationId": "AdmisionController.GetDependenciaPorVinculacionTercero",
                 "parameters": [
                     {
@@ -357,7 +388,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "post cambioestadoaspirante by id_periodo and id_proyecto\n\u003cbr\u003e",
+                "description": "post cambioestadoaspirante by id_periodo and id_proyecto",
                 "operationId": "AdmisionController.CambioEstadoAspiranteByPeriodoByProyecto",
                 "parameters": [
                     {
@@ -385,7 +416,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Agregar la evaluacion de los aspirantes de acuerdo a los criterios\n\u003cbr\u003e",
+                "description": "Agregar la evaluacion de los aspirantes de acuerdo a los criterios",
                 "operationId": "AdmisionController.PostEvaluacionAspirantes",
                 "parameters": [
                     {
@@ -413,7 +444,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Consultar la evaluacion de los aspirantes de acuerdo a los criterios\n\u003cbr\u003e",
+                "description": "Consultar la evaluacion de los aspirantes de acuerdo a los criterios",
                 "operationId": "AdmisionController.GetEvaluacionAspirantes",
                 "parameters": [
                     {
@@ -456,7 +487,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista\n\u003cbr\u003e",
+                "description": "get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista",
                 "operationId": "AdmisionController.GetEvaluarAspirantesPregrado",
                 "parameters": [
                     {
@@ -491,7 +522,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get Lista de facultad inscritos\n\u003cbr\u003e",
+                "description": "get Lista de facultad inscritos",
                 "operationId": "AdmisionController.GetFacultadAspirantesInscritos",
                 "responses": {
                     "200": {
@@ -508,7 +539,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get aspirantes con evaluacion por criterio general\n\u003cbr\u003e",
+                "description": "get aspirantes con evaluacion por criterio general",
                 "operationId": "AdmisionController.GetlistadoGeneralPregrado",
                 "parameters": [
                     {
@@ -535,7 +566,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista\n\u003cbr\u003e",
+                "description": "get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista",
                 "operationId": "AdmisionController.ListadoOficializados",
                 "parameters": [
                     {
@@ -578,7 +609,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "get PuntajeTotalCriteio by id_periodo and id_proyecto\n\u003cbr\u003e",
+                "description": "get PuntajeTotalCriteio by id_periodo and id_proyecto",
                 "operationId": "AdmisionController.GetPuntajeTotalByPeriodoByProyecto",
                 "parameters": [
                     {
@@ -606,7 +637,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Se actualiza el estado de inscripción de los aspirantes que no cumplan con el puntaje mínimo de un proyecto\n\u003cbr\u003e",
+                "description": "Se actualiza el estado de inscripción de los aspirantes que no cumplan con el puntaje mínimo de un proyecto",
                 "operationId": "AdmisionController.PutAspirantePuntajeMinimo",
                 "parameters": [
                     {
@@ -634,7 +665,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Generar PDF Soporte de configuracion\n\u003cbr\u003e",
+                "description": "Generar PDF Soporte de configuracion",
                 "operationId": "AdmisionController.SoporteConfiguracion",
                 "parameters": [
                     {
@@ -669,7 +700,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Obtiene la suite de inscripción de programa por periodo, dependencia y tipo de inscripción\n\u003cbr\u003e",
+                "description": "Obtiene la suite de inscripción de programa por periodo, dependencia y tipo de inscripción",
                 "operationId": "AdmisionController.GetSuite",
                 "parameters": [
                     {
@@ -710,7 +741,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Crea una nueva suite de inscripción de programa\n\u003cbr\u003e",
+                "description": "Crea una nueva suite de inscripción de programa",
                 "operationId": "AdmisionController.PostSuite",
                 "parameters": [
                     {
@@ -738,7 +769,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Obtiene una suite de inscripción por su ID\n\u003cbr\u003e",
+                "description": "Obtiene una suite de inscripción por su ID",
                 "operationId": "AdmisionController.GetSuitePorId",
                 "parameters": [
                     {
@@ -763,7 +794,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Actualiza una suite de inscripción por su ID\n\u003cbr\u003e",
+                "description": "Actualiza una suite de inscripción por su ID",
                 "operationId": "AdmisionController.PutSuitePorId",
                 "parameters": [
                     {
@@ -799,7 +830,7 @@
                 "tags": [
                     "codificacion"
                 ],
-                "description": "get admitidos por id de proyecto y periodo\n\u003cbr\u003e",
+                "description": "get admitidos por id de proyecto y periodo",
                 "operationId": "CodificacionController.GetAdmitidos",
                 "parameters": [
                     {
@@ -858,7 +889,7 @@
                 "tags": [
                     "codificacion"
                 ],
-                "description": "Guardar códigos\n\u003cbr\u003e",
+                "description": "Guardar códigos",
                 "operationId": "CodificacionController.PostGuardarCodigos",
                 "parameters": [
                     {
@@ -886,7 +917,7 @@
                 "tags": [
                     "codificacion"
                 ],
-                "description": "Generar códigos\n\u003cbr\u003e",
+                "description": "Generar códigos",
                 "operationId": "CodificacionController.PostGenerarCodigos",
                 "parameters": [
                     {
@@ -922,7 +953,7 @@
                 "tags": [
                     "gestion-correos"
                 ],
-                "description": "Endpoint para sugerencias de correos institucional sin homonimo\n\u003cbr\u003e",
+                "description": "Endpoint para sugerencias de correos institucional sin homonimo",
                 "operationId": "GestionCorreosController.SugerenciaCorreoInstitucional",
                 "parameters": [
                     {
@@ -960,7 +991,7 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "get Liquidacion by id\n\u003cbr\u003e",
+                "description": "get Liquidacion by id",
                 "operationId": "LiquidacionController.GetLiquidacion",
                 "parameters": [
                     {
@@ -987,7 +1018,7 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "create Liquidacion\n\u003cbr\u003e",
+                "description": "create Liquidacion",
                 "operationId": "LiquidacionController.Create",
                 "parameters": [
                     {
@@ -1018,7 +1049,7 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "create InformeLiquidacionPosgrado\n\u003cbr\u003e",
+                "description": "create InformeLiquidacionPosgrado",
                 "operationId": "LiquidacionController.Create",
                 "parameters": [
                     {
@@ -1049,7 +1080,7 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "create InformeLiquidacionPregrado\n\u003cbr\u003e",
+                "description": "create InformeLiquidacionPregrado",
                 "operationId": "LiquidacionController.Create",
                 "parameters": [
                     {
@@ -1080,7 +1111,7 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "get Liquidacion\n\u003cbr\u003e",
+                "description": "get Liquidacion",
                 "operationId": "LiquidacionController.GetAll",
                 "parameters": [
                     {
@@ -1138,7 +1169,7 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "update the Liquidacion\n\u003cbr\u003e",
+                "description": "update the Liquidacion",
                 "operationId": "LiquidacionController.Put",
                 "parameters": [
                     {
@@ -1174,7 +1205,7 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "delete the Liquidacion\n\u003cbr\u003e",
+                "description": "delete the Liquidacion",
                 "operationId": "LiquidacionController.Delete",
                 "parameters": [
                     {
@@ -1200,7 +1231,7 @@
                 "tags": [
                     "reporte"
                 ],
-                "description": "get Reportes\n\u003cbr\u003e",
+                "description": "get Reportes",
                 "operationId": "ReportesController.GetAll",
                 "parameters": [
                     {
@@ -1236,7 +1267,7 @@
                 "tags": [
                     "reporte"
                 ],
-                "description": "Crear reportes dinamicos\n\u003cbr\u003e",
+                "description": "Crear reportes dinamicos",
                 "operationId": "ReportesController.GenerarReportes",
                 "parameters": [
                     {
@@ -1267,7 +1298,7 @@
                 "tags": [
                     "reporte"
                 ],
-                "description": "get Reportes\n\u003cbr\u003e",
+                "description": "get Reportes",
                 "operationId": "ReportesController.GetInscripcionEvaluacionReporte",
                 "parameters": [
                     {
@@ -1305,7 +1336,7 @@
                 "tags": [
                     "reporte"
                 ],
-                "description": "Reportes de Caracterización\n\u003cbr\u003e",
+                "description": "Reportes de Caracterización",
                 "operationId": "ReportesController.ReporteCaracterizacion",
                 "parameters": [
                     {
@@ -1340,7 +1371,7 @@
                 "tags": [
                     "reporte"
                 ],
-                "description": "update the Reportes\n\u003cbr\u003e",
+                "description": "update the Reportes",
                 "operationId": "ReportesController.Put",
                 "parameters": [
                     {
@@ -1376,7 +1407,7 @@
                 "tags": [
                     "reporte"
                 ],
-                "description": "delete the Reportes\n\u003cbr\u003e",
+                "description": "delete the Reportes",
                 "operationId": "ReportesController.Delete",
                 "parameters": [
                     {
