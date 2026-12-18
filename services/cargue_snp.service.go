@@ -139,6 +139,11 @@ type configCargueSnp struct {
 	CacheTTL        time.Duration
 	TimeoutPeticion time.Duration
 	CriterioId      int
+	// Columna de observaciones: nombre con que se busca en el encabezado, posición cuando no hay encabezado y
+	// valores que se consideran «sin observación» (el vacío siempre lo es). Se ajustan sin recompilar.
+	ColumnaObservaciones  string
+	PosicionObservaciones int
+	SinObservacion        map[string]bool
 }
 
 func leerConfiguracionCargueSnp() configCargueSnp {
@@ -157,15 +162,32 @@ func leerConfiguracionCargueSnp() configCargueSnp {
 		}
 		return def
 	}
+	sinObs := map[string]bool{}
+	for _, v := range strings.Split(beego.AppConfig.DefaultString("CargueSnpValoresSinObservacion", ""), ",") {
+		if v = strings.ToUpper(strings.TrimSpace(v)); v != "" {
+			sinObs[v] = true
+		}
+	}
+	colObs := strings.ToUpper(strings.TrimSpace(beego.AppConfig.DefaultString("CargueSnpColumnaObservaciones", nombreColumnaObservacion)))
+	if colObs == "" {
+		colObs = nombreColumnaObservacion
+	}
+	posObs := beego.AppConfig.DefaultInt("CargueSnpPosicionObservaciones", posObservacDef)
+	if posObs < 0 {
+		posObs = posObservacDef
+	}
 	return configCargueSnp{
-		Prefijos:        prefijos,
-		Trabajadores:    positivo("CargueSnpTrabajadores", 4),
-		Presupuesto:     time.Duration(positivo("CargueSnpPresupuestoSegundos", 20)) * time.Second,
-		MaxFilas:        positivo("CargueSnpMaxFilas", 500),
-		TrozoConsulta:   positivo("CargueSnpTrozoConsulta", 200),
-		CacheTTL:        time.Duration(beego.AppConfig.DefaultInt("CargueSnpCacheSegundos", 60)) * time.Second,
-		TimeoutPeticion: time.Duration(positivo("CargueSnpTimeoutSegundos", 10)) * time.Second,
-		CriterioId:      positivo("CargueSnpCriterioId", 1),
+		ColumnaObservaciones:  colObs,
+		PosicionObservaciones: posObs,
+		SinObservacion:        sinObs,
+		Prefijos:              prefijos,
+		Trabajadores:          positivo("CargueSnpTrabajadores", 4),
+		Presupuesto:           time.Duration(positivo("CargueSnpPresupuestoSegundos", 20)) * time.Second,
+		MaxFilas:              positivo("CargueSnpMaxFilas", 500),
+		TrozoConsulta:         positivo("CargueSnpTrozoConsulta", 200),
+		CacheTTL:              time.Duration(beego.AppConfig.DefaultInt("CargueSnpCacheSegundos", 60)) * time.Second,
+		TimeoutPeticion:       time.Duration(positivo("CargueSnpTimeoutSegundos", 10)) * time.Second,
+		CriterioId:            positivo("CargueSnpCriterioId", 1),
 	}
 }
 
@@ -328,9 +350,9 @@ type indicesColumnas struct {
 	minimo                                  int // columnas que debe tener cada fila
 }
 
-func resolverIndices(encabezado []string) (indicesColumnas, error) {
+func resolverIndices(encabezado []string, cfg configCargueSnp) (indicesColumnas, error) {
 	idx := indicesColumnas{snp: posSnpDef, tipoDoc: posTipoDocDef, documento: posDocumentoDef, global: posGlobalDef,
-		observ: posObservacDef, areas: map[string]int{}}
+		observ: cfg.PosicionObservaciones, areas: map[string]int{}}
 	for _, a := range areasSaber11 {
 		idx.areas[a.Abreviacion] = a.PosicionDef
 	}
@@ -353,7 +375,7 @@ func resolverIndices(encabezado []string) (indicesColumnas, error) {
 		if idx.documento, err = busca(nombreColumnaDocumento); err != nil {
 			return idx, err
 		}
-		if idx.observ, err = busca(nombreColumnaObservacion); err != nil {
+		if idx.observ, err = busca(cfg.ColumnaObservaciones); err != nil {
 			return idx, err
 		}
 		if idx.global, err = busca(nombreColumnaGlobal); err != nil {
@@ -426,7 +448,7 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 		return requestresponse.APIResponseDTO(false, 400, nil,
 			fmt.Sprintf("error: el bloque trae %d filas y el máximo es %d.", len(sol.Filas), cfg.MaxFilas))
 	}
-	idx, err := resolverIndices(sol.Encabezado)
+	idx, err := resolverIndices(sol.Encabezado, cfg)
 	if err != nil {
 		return requestresponse.APIResponseDTO(false, 400, nil, "error: "+err.Error())
 	}
@@ -455,7 +477,7 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 			acc.fila(fila, CatFilaInvalida, fmt.Sprintf("tiene %d columnas y se esperaban al menos %d", len(f.Columnas), idx.minimo))
 			continue
 		}
-		if obs := columna(f.Columnas, idx.observ); obs != "" {
+		if obs := columna(f.Columnas, idx.observ); obs != "" && !cfg.SinObservacion[strings.ToUpper(obs)] {
 			acc.fila(fila, CatConObservaciones, "OBSERVACIONES: "+obs)
 			continue
 		}

@@ -121,7 +121,8 @@ func (f *falsoCargue) CrearDetalle(c map[string]interface{}) error {
 
 func configPrueba() configCargueSnp {
 	return configCargueSnp{Prefijos: map[string]bool{"AC": true, "VG": true}, Trabajadores: 4, Presupuesto: time.Minute,
-		MaxFilas: 500, TrozoConsulta: 2, CriterioId: 1}
+		MaxFilas: 500, TrozoConsulta: 2, CriterioId: 1,
+		ColumnaObservaciones: "OBSERVACIONES", PosicionObservaciones: 32, SinObservacion: map[string]bool{}}
 }
 
 // fila arma una línea de 33 columnas con la forma del archivo de PRISMA
@@ -611,5 +612,34 @@ func TestCargueSnpPresupuestoAgotadoEnLasConsultas(t *testing.T) {
 	// lo que se clasificó antes de consultar (prefijo desconocido) sí queda reportado
 	if r.Conteos[CatPrefijoDesconocido] != 1 {
 		t.Errorf("la fila EK debía quedar reportada: %v", r.Conteos)
+	}
+}
+
+// Los valores configurados como «sin observación» no apartan la fila; cualquier otro valor sí.
+func TestCargueSnpValoresSinObservacionConfigurables(t *testing.T) {
+	f := nuevoFalso()
+	f.configs[10] = configuracion(1000, 100, [5]float64{20, 20, 20, 20, 20})
+	f.terceros["1"] = []int{1}
+	f.inscripciones[1] = []inscripcionCargue{{11, 1, 10}}
+	f.fichas = []fichaCargue{{11, 1, 10, "AC000000000001"}}
+	cfg := configPrueba()
+	cfg.SinObservacion = map[string]bool{"PUBLICADO": true}
+	r := ejecutar(t, f, cfg, []FilaCargueSnp{fila(1, "AC000000000001", "1", "publicado", "", puntajes80), fila(2, "AC000000000002", "2", "otra cosa", "", puntajes80)})
+	if r.Conteos[CatGuardada] != 1 || r.Conteos[CatConObservaciones] != 1 {
+		t.Errorf("conteos inesperados: %v", r.Conteos)
+	}
+}
+
+// La columna de observaciones puede llamarse distinto y estar en otra posición.
+func TestCargueSnpColumnaObservacionesConfigurable(t *testing.T) {
+	cfg := configPrueba()
+	cfg.ColumnaObservaciones, cfg.PosicionObservaciones = "NOVEDAD", 20
+	if idx, err := resolverIndices(nil, cfg); err != nil || idx.observ != 20 {
+		t.Errorf("sin encabezado debía usar la posición configurada: %v %v", idx.observ, err)
+	}
+	enc := []string{"CODREGSNP", "NODOCIDENT", "GLOBAL", "PLC", "PMA", "PSC", "PCN", "PIN", "NOVEDAD"}
+	idx, err := resolverIndices(enc, cfg)
+	if err != nil || idx.observ != 8 {
+		t.Errorf("con encabezado debía buscar NOVEDAD por nombre: %v %v", idx.observ, err)
 	}
 }
