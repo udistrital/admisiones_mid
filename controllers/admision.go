@@ -138,6 +138,38 @@ func (c *AdmisionController) PostCargueSnp() {
 	c.ServeJSON()
 }
 
+// GetListadoSnpPregrado ...
+// @Title GetListadoSnpPregrado
+// @Description Lista, paginado, a los aspirantes de pregrado del periodo con ficha activa del examen de Estado (SNP), de cualquier estado de inscripción. Facultad y programa son solo filtros. Devuelve los contadores con y sin ficha y verifica el pago del recibo únicamente de las filas de la página (Pago, Pendiente pago, Vencido, Sin recibo o Sin verificar).
+// @Param	periodo		query 	int	true	"Id del periodo"
+// @Param	programa	query 	int	false	"Id del programa (tiene prioridad sobre la facultad)"
+// @Param	facultad	query 	int	false	"Id de la facultad"
+// @Param	limite		query 	int	false	"Filas por página (por defecto 25, máximo 100)"
+// @Param	desplazamiento	query 	int	false	"Filas que se saltan"
+// @Success 200 {}
+// @Failure 400 parámetros inválidos
+// @Failure 502 un servicio consultado no respondió
+// @router /listado-snp-pregrado [get]
+func (c *AdmisionController) GetListadoSnpPregrado() {
+	defer errorhandler.HandlePanic(&c.Controller)
+
+	periodo, errPeriodo := c.GetInt("periodo")
+	programa, errPrograma := c.GetInt("programa", 0)
+	facultad, errFacultad := c.GetInt("facultad", 0)
+	limite, errLimite := c.GetInt("limite", 0)
+	desplazamiento, errDesp := c.GetInt("desplazamiento", 0)
+
+	if errPeriodo != nil || errPrograma != nil || errFacultad != nil || errLimite != nil || errDesp != nil {
+		c.Ctx.Output.SetStatus(400)
+		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
+	} else {
+		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento)
+		c.Ctx.Output.SetStatus(respuesta.Status)
+		c.Data["json"] = respuesta
+	}
+	c.ServeJSON()
+}
+
 // PostCriterioIcfes ...
 // @Title PostCriterioIcfes
 // @Description Agregar CriterioIcfes

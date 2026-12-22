@@ -81,6 +81,15 @@ func init() {
 
 	beego.GlobalControllerRouter["github.com/udistrital/admisiones_mid/controllers:AdmisionController"] = append(beego.GlobalControllerRouter["github.com/udistrital/admisiones_mid/controllers:AdmisionController"],
 		beego.ControllerComments{
+			Method:           "GetListadoSnpPregrado",
+			Router:           "/listado-snp-pregrado",
+			AllowHTTPMethods: []string{"get"},
+			MethodParams:     param.Make(),
+			Filters:          nil,
+			Params:           nil})
+
+	beego.GlobalControllerRouter["github.com/udistrital/admisiones_mid/controllers:AdmisionController"] = append(beego.GlobalControllerRouter["github.com/udistrital/admisiones_mid/controllers:AdmisionController"],
+		beego.ControllerComments{
 			Method:           "PostCargueSnp",
 			Router:           "/cargue-snp",
 			AllowHTTPMethods: []string{"post"},

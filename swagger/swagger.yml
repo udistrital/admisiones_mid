@@ -356,6 +356,46 @@ paths:
           description: '{}'
         "404":
           description: not found resource
+  /admision/listado-snp-pregrado:
+    get:
+      tags:
+      - admision
+      description: Lista, paginado, a los aspirantes de pregrado del periodo con ficha activa del examen de Estado (SNP), de cualquier estado de inscripción. Facultad y programa son solo filtros. Devuelve los contadores con y sin ficha y verifica el pago del recibo únicamente de las filas de la página (Pago, Pendiente pago, Vencido, Sin recibo o Sin verificar).
+      operationId: AdmisionController.GetListadoSnpPregrado
+      parameters:
+      - in: query
+        name: periodo
+        description: Id del periodo
+        required: true
+        type: integer
+        format: int64
+      - in: query
+        name: programa
+        description: Id del programa (tiene prioridad sobre la facultad)
+        type: integer
+        format: int64
+      - in: query
+        name: facultad
+        description: Id de la facultad
+        type: integer
+        format: int64
+      - in: query
+        name: limite
+        description: Filas por página (por defecto 25, máximo 100)
+        type: integer
+        format: int64
+      - in: query
+        name: desplazamiento
+        description: Filas que se saltan
+        type: integer
+        format: int64
+      responses:
+        "200":
+          description: '{}'
+        "400":
+          description: parámetros inválidos
+        "502":
+          description: un servicio consultado no respondió
   /admision/listadoaspirantegeneral/id_periodo:
     get:
       tags:

@@ -1,0 +1,327 @@
+package services
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/astaxie/beego"
+)
+
+// ---- doble de los CRUD ---------------------------------------------------------------------------------------------
+
+type falsoListado struct {
+	facultades  map[int][]int
+	fichas      map[int][]fichaListado // por programa, ordenadas por Id
+	inscritas   int
+	personas    map[int]personaListado
+	errPersonas error
+	errPagina   error
+
+	paginasPedidas [][3]int // programa, offset, limite
+}
+
+func (f *falsoListado) ProgramasDeFacultad(fac int) ([]int, error) { return f.facultades[fac], nil }
+
+func (f *falsoListado) todas() []fichaListado {
+	var res []fichaListado
+	for _, p := range []int{84, 99, 115} {
+		res = append(res, f.fichas[p]...)
+	}
+	return res
+}
+
+func (f *falsoListado) ContarFichas(periodo, programa int) (int, error) {
+	if programa == 0 {
+		return len(f.todas()), nil
+	}
+	return len(f.fichas[programa]), nil
+}
+
+func (f *falsoListado) ContarInscripciones(periodo int, programas []int) (int, error) {
+	return f.inscritas, nil
+}
+
+func (f *falsoListado) PaginaFichas(periodo, programa, offset, limite int) ([]fichaListado, error) {
+	f.paginasPedidas = append(f.paginasPedidas, [3]int{programa, offset, limite})
+	if f.errPagina != nil {
+		return nil, f.errPagina
+	}
+	src := f.todas()
+	if programa != 0 {
+		src = f.fichas[programa]
+	}
+	fin := offset + limite
+	if fin > len(src) {
+		fin = len(src)
+	}
+	if offset > len(src) {
+		return nil, nil
+	}
+	return src[offset:fin], nil
+}
+
+func (f *falsoListado) Personas(ids []int) (map[int]personaListado, error) {
+	if f.errPersonas != nil {
+		return nil, f.errPersonas
+	}
+	return f.personas, nil
+}
+
+func fichasDe(programa, desde, n int, recibo string) []fichaListado {
+	var res []fichaListado
+	for i := 0; i < n; i++ {
+		res = append(res, fichaListado{FichaId: desde + i, InscripcionId: 1000 + desde + i, PersonaId: 5000 + desde + i,
+			ProgramaId: programa, Snp: "AC1", Recibo: recibo})
+	}
+	return res
+}
+
+func nuevoFalsoListado() *falsoListado {
+	return &falsoListado{
+		facultades: map[int][]int{14: {84, 99}},
+		fichas: map[int][]fichaListado{
+			84:  fichasDe(84, 1, 5, "A/1"),
+			99:  fichasDe(99, 100, 3, "B/1"),
+			115: fichasDe(115, 200, 2, ""),
+		},
+		inscritas: 12,
+		personas:  map[int]personaListado{5001: {Nombre: "Uno", Documentos: []string{"10", "11"}}},
+	}
+}
+
+func pagoFijo(estado string) consultaEstadosRecibo {
+	return func(recibos []string) map[string]string {
+		res := map[string]string{}
+		for _, r := range recibos {
+			res[r] = estado
+		}
+		return res
+	}
+}
+
+// ---- pruebas del núcleo --------------------------------------------------------------------------------------------
+
+func TestListadoTodoElPregradoUnaSolaConsulta(t *testing.T) {
+	f := nuevoFalsoListado()
+	res, err := construirListadoSnp(79, 0, 0, 4, 2, f, pagoFijo(ReciboPago), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ConFicha != 10 || res.SinFicha != 2 {
+		t.Fatalf("contadores: con %d, sin %d", res.ConFicha, res.SinFicha)
+	}
+	if len(f.paginasPedidas) != 1 || f.paginasPedidas[0] != [3]int{0, 2, 4} {
+		t.Fatalf("debía pedir una sola página nativa: %v", f.paginasPedidas)
+	}
+	if len(res.Filas) != 4 || res.Filas[0].Orden != 3 || res.Filas[0].FichaId != 3 {
+		t.Fatalf("filas: %+v", res.Filas)
+	}
+	if res.Filas[0].Documento != "" || res.Filas[0].EstadoRecibo != ReciboPago {
+		t.Fatalf("fila: %+v", res.Filas[0])
+	}
+}
+
+func TestListadoFacultadArmaLaPaginaPorTramos(t *testing.T) {
+	f := nuevoFalsoListado()
+	// 84 tiene 5 y 99 tiene 3: la ventana [4, 7) toma 1 de 84 y 3 de 99
+	res, err := construirListadoSnp(79, 0, 14, 4, 4, f, pagoFijo(ReciboPago), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ConFicha != 8 {
+		t.Fatalf("con ficha %d", res.ConFicha)
+	}
+	if len(res.Filas) != 4 {
+		t.Fatalf("filas %d", len(res.Filas))
+	}
+	got := []int{res.Filas[0].FichaId, res.Filas[1].FichaId, res.Filas[2].FichaId, res.Filas[3].FichaId}
+	if got[0] != 5 || got[1] != 100 || got[2] != 101 || got[3] != 102 {
+		t.Fatalf("fichas %v", got)
+	}
+	if len(f.paginasPedidas) != 2 || f.paginasPedidas[0] != [3]int{84, 4, 1} || f.paginasPedidas[1] != [3]int{99, 0, 3} {
+		t.Fatalf("páginas pedidas %v", f.paginasPedidas)
+	}
+	if res.Filas[3].Orden != 8 {
+		t.Fatalf("orden %d", res.Filas[3].Orden)
+	}
+}
+
+func TestListadoProgramaManda_SobreFacultad(t *testing.T) {
+	f := nuevoFalsoListado()
+	res, err := construirListadoSnp(79, 115, 14, 10, 0, f, pagoFijo(ReciboPago), 4)
+	if err != nil || res.ConFicha != 2 || len(res.Filas) != 2 {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+}
+
+func TestListadoFacultadSinProgramasDevuelveVacioNoNulo(t *testing.T) {
+	f := nuevoFalsoListado()
+	res, err := construirListadoSnp(79, 0, 77, 10, 0, f, pagoFijo(ReciboPago), 4)
+	if err != nil || res.ConFicha != 0 || res.Filas == nil || len(res.Filas) != 0 {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+}
+
+func TestListadoSinFichaNuncaNegativo(t *testing.T) {
+	f := nuevoFalsoListado()
+	f.inscritas = 3
+	res, _ := construirListadoSnp(79, 0, 0, 5, 0, f, pagoFijo(ReciboPago), 4)
+	if res.SinFicha != 0 {
+		t.Fatalf("sin ficha %d", res.SinFicha)
+	}
+}
+
+func TestListadoFallaDeLasPersonasNoTumbaLaPagina(t *testing.T) {
+	f := nuevoFalsoListado()
+	f.errPersonas = errors.New("terceros caído")
+	res, err := construirListadoSnp(79, 0, 0, 3, 0, f, pagoFijo(ReciboPago), 4)
+	if err != nil || !res.SinDatosPersona || len(res.Filas) != 3 || res.Filas[0].Nombre != "" {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+}
+
+func TestListadoFallaDeLaPaginaSePropaga(t *testing.T) {
+	f := nuevoFalsoListado()
+	f.errPagina = errors.New("crud caído")
+	if _, err := construirListadoSnp(79, 0, 0, 3, 0, f, pagoFijo(ReciboPago), 4); err == nil {
+		t.Fatal("debía fallar")
+	}
+}
+
+func TestListadoReciboSinRespuestaQuedaSinVerificar(t *testing.T) {
+	f := nuevoFalsoListado()
+	vacio := func(recibos []string) map[string]string { return map[string]string{} }
+	res, _ := construirListadoSnp(79, 0, 0, 2, 0, f, vacio, 4)
+	if res.Filas[0].EstadoRecibo != ReciboSinVerificar {
+		t.Fatalf("estado %q", res.Filas[0].EstadoRecibo)
+	}
+}
+
+func TestListadoLaConsultaDePagoRecibeSoloLaPagina(t *testing.T) {
+	f := nuevoFalsoListado()
+	var pedidos []string
+	pago := func(r []string) map[string]string {
+		pedidos = append(pedidos, r...)
+		return pagoFijo(ReciboPago)(r)
+	}
+	construirListadoSnp(79, 0, 0, 2, 0, f, pago, 4)
+	if len(pedidos) != 2 {
+		t.Fatalf("pidió %d recibos para una página de 2", len(pedidos))
+	}
+}
+
+// ---- clasificación de la respuesta del JBPM ------------------------------------------------------------------------
+
+func cuerpoRecibo(estado, pago, fecha string) interface{} {
+	return map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": []interface{}{
+		map[string]interface{}{"estado": estado, "pago": pago, "fecha_extraordinario": fecha}}}}
+}
+
+func TestClasificarRecibo(t *testing.T) {
+	futuro := time.Now().AddDate(1, 0, 0).Format("2006-01-02") + "T00:00:00.000-05:00"
+	pasado := "2001-01-01T00:00:00.000-05:00"
+	casos := []struct {
+		nombre string
+		cuerpo interface{}
+		quiere string
+	}{
+		{"pagado", cuerpoRecibo("A", "S", pasado), ReciboPago},
+		{"pendiente", cuerpoRecibo("A", "N", futuro), ReciboPendiente},
+		{"vencido", cuerpoRecibo("A", "N", pasado), ReciboVencido},
+		{"inactivo pero a tiempo", cuerpoRecibo("I", "N", futuro), ReciboPendiente},
+		{"fecha ilegible", cuerpoRecibo("A", "N", "mañana"), ReciboSinVerificar},
+		{"sin fecha", map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": []interface{}{map[string]interface{}{"estado": "A"}}}}, ReciboSinVerificar},
+		{"coleccion vacia", map[string]interface{}{"reciboCollection": map[string]interface{}{}}, ReciboSinRecibo},
+		{"lista vacia", map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": []interface{}{}}}, ReciboSinRecibo},
+		{"un solo recibo como objeto", map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": map[string]interface{}{"estado": "A", "pago": "S"}}}, ReciboPago},
+		{"forma desconocida", map[string]interface{}{"otra": 1}, ReciboSinVerificar},
+		{"no es objeto", []interface{}{1}, ReciboSinVerificar},
+	}
+	for _, c := range casos {
+		if got := clasificarReciboJbpm(c.cuerpo); got != c.quiere {
+			t.Errorf("%s: %q, quería %q", c.nombre, got, c.quiere)
+		}
+	}
+}
+
+// ---- verificación del pago con un JBPM simulado --------------------------------------------------------------------
+
+func jbpmFalso(t *testing.T, llamadas *int32, maxSimultaneas *int32) *httptest.Server {
+	var en int32
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(llamadas, 1)
+		n := atomic.AddInt32(&en, 1)
+		for {
+			m := atomic.LoadInt32(maxSimultaneas)
+			if n <= m || atomic.CompareAndSwapInt32(maxSimultaneas, m, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		atomic.AddInt32(&en, -1)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/PAGADO/1"):
+			w.Write([]byte(`{"reciboCollection":{"recibo":[{"estado":"A","pago":"S","fecha_extraordinario":"2001-01-01T00:00:00.000-05:00"}]}}`))
+		case strings.HasSuffix(r.URL.Path, "/DESCONOCIDO/1"):
+			w.Write([]byte(`{"reciboCollection":{}}`))
+		case strings.HasSuffix(r.URL.Path, "/CAIDO/1"):
+			w.WriteHeader(500)
+		default:
+			w.Write([]byte(`no es json`))
+		}
+	}))
+}
+
+func TestEstadosRecibosJbpm(t *testing.T) {
+	var llamadas, maxSim int32
+	srv := jbpmFalso(t, &llamadas, &maxSim)
+	defer srv.Close()
+	antes := beego.AppConfig.String("ConsultarReciboJbpmService")
+	beego.AppConfig.Set("ConsultarReciboJbpmService", srv.URL+"/")
+	defer beego.AppConfig.Set("ConsultarReciboJbpmService", antes)
+	cachePagoMu.Lock()
+	cachePago = map[string]entradaCache{}
+	cachePagoMu.Unlock()
+
+	cfg := configListadoSnp{TrabajadoresPago: 2, TimeoutPago: 2 * time.Second, CachePago: time.Minute, CacheNoPago: time.Minute}
+	res := estadosRecibosJbpm([]string{"PAGADO/1", "DESCONOCIDO/1", "CAIDO/1", "BASURA/1", "", "0/<nil>", "PAGADO/1"}, cfg)
+	quiere := map[string]string{"PAGADO/1": ReciboPago, "DESCONOCIDO/1": ReciboSinRecibo, "CAIDO/1": ReciboSinVerificar,
+		"BASURA/1": ReciboSinVerificar, "": ReciboSinRecibo, "0/<nil>": ReciboSinRecibo}
+	for k, v := range quiere {
+		if res[k] != v {
+			t.Errorf("%q: %q, quería %q", k, res[k], v)
+		}
+	}
+	if llamadas != 4 {
+		t.Fatalf("llamadas al JBPM: %d (4 recibos distintos con número)", llamadas)
+	}
+	if maxSim > 2 {
+		t.Fatalf("simultáneas %d con límite 2", maxSim)
+	}
+
+	// segunda vuelta: lo conocido sale de la caché y "Sin verificar" se vuelve a preguntar
+	llamadas = 0
+	estadosRecibosJbpm([]string{"PAGADO/1", "DESCONOCIDO/1", "CAIDO/1", "BASURA/1"}, cfg)
+	if llamadas != 2 {
+		t.Fatalf("segunda vuelta: %d llamadas, quería 2 (solo los dos sin verificar)", llamadas)
+	}
+}
+
+func TestEstadosRecibosJbpmSinServidorQuedaSinVerificar(t *testing.T) {
+	antes := beego.AppConfig.String("ConsultarReciboJbpmService")
+	beego.AppConfig.Set("ConsultarReciboJbpmService", "http://127.0.0.1:1/")
+	defer beego.AppConfig.Set("ConsultarReciboJbpmService", antes)
+	cachePagoMu.Lock()
+	cachePago = map[string]entradaCache{}
+	cachePagoMu.Unlock()
+	cfg := configListadoSnp{TrabajadoresPago: 2, TimeoutPago: time.Second, CachePago: time.Minute, CacheNoPago: time.Minute}
+	if r := estadosRecibosJbpm([]string{"X/1"}, cfg); r["X/1"] != ReciboSinVerificar {
+		t.Fatalf("estado %q", r["X/1"])
+	}
+}
