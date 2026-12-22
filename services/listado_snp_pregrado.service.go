@@ -12,6 +12,7 @@ package services
 // consulta por lote, solo se cambia esa función.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -31,20 +32,22 @@ const (
 	ReciboPago         = "Pago"
 	ReciboPendiente    = "Pendiente pago"
 	ReciboVencido      = "Vencido"
-	ReciboSinRecibo    = "Sin recibo"    // la inscripción no tiene número de recibo o el JBPM no lo conoce
-	ReciboSinVerificar = "Sin verificar" // el JBPM no respondió bien: no se sabe si pagó
+	ReciboSinRecibo    = "Sin recibo"           // la inscripción no tiene número de recibo
+	ReciboNoEncontrado = "Recibo no encontrado" // tiene número, pero el JBPM no conoce ese recibo
+	ReciboSinVerificar = "Sin verificar"        // el JBPM no respondió bien o a tiempo: no se sabe si pagó
 )
 
 // ---------------------------------------------------------------------------------------------------------------
 // Configuración
 
 type configListadoSnp struct {
-	LimiteDefecto    int
-	LimiteMaximo     int
-	TrabajadoresPago int
-	TimeoutPago      time.Duration
-	CachePago        time.Duration // recibos pagados: un pago no se revierte
-	CacheNoPago      time.Duration // el resto de estados; "Sin verificar" nunca se guarda
+	LimiteDefecto     int
+	LimiteMaximo      int
+	TrabajadoresPago  int
+	TimeoutPago       time.Duration // por consulta al JBPM (la descarga usa solo este límite)
+	PresupuestoPagina time.Duration // tiempo total para verificar los pagos de una página del listado
+	CachePago         time.Duration // recibos pagados: un pago no se revierte
+	CacheNoPago       time.Duration // el resto de estados; "Sin verificar" nunca se guarda
 }
 
 func leerConfiguracionListadoSnp() configListadoSnp {
@@ -55,12 +58,13 @@ func leerConfiguracionListadoSnp() configListadoSnp {
 		return def
 	}
 	return configListadoSnp{
-		LimiteDefecto:    positivo("ListadoSnpLimiteDefecto", 25),
-		LimiteMaximo:     positivo("ListadoSnpLimiteMaximo", 100),
-		TrabajadoresPago: positivo("ListadoSnpTrabajadoresPago", 8),
-		TimeoutPago:      time.Duration(positivo("ListadoSnpTimeoutPagoSegundos", 15)) * time.Second,
-		CachePago:        time.Duration(positivo("ListadoSnpCachePagoSegundos", 600)) * time.Second,
-		CacheNoPago:      time.Duration(positivo("ListadoSnpCacheNoPagoSegundos", 60)) * time.Second,
+		LimiteDefecto:     positivo("ListadoSnpLimiteDefecto", 25),
+		LimiteMaximo:      positivo("ListadoSnpLimiteMaximo", 100),
+		TrabajadoresPago:  positivo("ListadoSnpTrabajadoresPago", 8),
+		TimeoutPago:       time.Duration(positivo("ListadoSnpTimeoutPagoSegundos", 15)) * time.Second,
+		PresupuestoPagina: time.Duration(positivo("ListadoSnpPresupuestoPagoSegundos", 5)) * time.Second,
+		CachePago:         time.Duration(positivo("ListadoSnpCachePagoSegundos", 600)) * time.Second,
+		CacheNoPago:       time.Duration(positivo("ListadoSnpCacheNoPagoSegundos", 60)) * time.Second,
 	}
 }
 
@@ -160,7 +164,9 @@ func ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazami
 		return requestresponse.APIResponseDTO(false, 400, nil, "periodo es obligatorio y el desplazamiento no puede ser negativo")
 	}
 	cli := nuevosClientesListadoSnp(leerConfiguracionCargueSnp())
-	pago := func(recibos []string) map[string]string { return estadosRecibosJbpm(recibos, cfg) }
+	pago := func(recibos []string) map[string]string {
+		return estadosRecibosJbpm(recibos, cfg, cfg.PresupuestoPagina)
+	}
 	res, err := construirListadoSnp(periodo, programa, facultad, limite, desplazamiento, cli, pago, cfg.TrabajadoresPago)
 	if err != nil {
 		return respuesta502(err, "No se pudo consultar el listado: "+err.Error()+".")
@@ -314,7 +320,10 @@ func reciboSinNumero(r string) bool {
 // estadosRecibosJbpm resuelve el estado de cada recibo con una llamada al JBPM por recibo distinto. Usa a lo sumo
 // cfg.TrabajadoresPago llamadas a la vez y una caché por recibo: un recibo pagado se recuerda cfg.CachePago, los demás
 // estados cfg.CacheNoPago y "Sin verificar" no se recuerda (el siguiente intento vuelve a preguntar).
-func estadosRecibosJbpm(recibos []string, cfg configListadoSnp) map[string]string {
+//
+// presupuesto es el tiempo total que se le da a toda la verificación (0 = sin presupuesto: cada consulta solo tiene el
+// límite cfg.TimeoutPago, que es lo que usa la descarga). Lo que no responda dentro del presupuesto queda "Sin verificar".
+func estadosRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time.Duration) map[string]string {
 	res := map[string]string{}
 	var pendientes []string
 	ahora := time.Now()
@@ -341,9 +350,19 @@ func estadosRecibosJbpm(recibos []string, cfg configListadoSnp) map[string]strin
 
 	cliente := &http.Client{Timeout: cfg.TimeoutPago}
 	base := beego.AppConfig.String("ConsultarReciboJbpmService")
+	ctx := context.Background()
+	if presupuesto > 0 {
+		var cancelar context.CancelFunc
+		ctx, cancelar = context.WithTimeout(ctx, presupuesto)
+		defer cancelar()
+	}
 	obtenidos := make([]string, len(pendientes))
 	ejecutarEnParalelo(len(pendientes), cfg.TrabajadoresPago, func(i int) {
-		obtenidos[i] = consultarReciboJbpm(cliente, base, strings.TrimSpace(pendientes[i]))
+		if ctx.Err() != nil { // se acabó el presupuesto: esta consulta ni se intenta
+			obtenidos[i] = ReciboSinVerificar
+			return
+		}
+		obtenidos[i] = consultarReciboJbpm(ctx, cliente, base, strings.TrimSpace(pendientes[i]))
 	})
 
 	cachePagoMu.Lock()
@@ -361,8 +380,8 @@ func estadosRecibosJbpm(recibos []string, cfg configListadoSnp) map[string]strin
 	return res
 }
 
-func consultarReciboJbpm(cliente *http.Client, base, recibo string) string {
-	req, err := http.NewRequest("GET", base+"consulta_recibo/"+recibo, nil)
+func consultarReciboJbpm(ctx context.Context, cliente *http.Client, base, recibo string) string {
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"consulta_recibo/"+recibo, nil)
 	if err != nil {
 		return ReciboSinVerificar
 	}
@@ -383,7 +402,7 @@ func consultarReciboJbpm(cliente *http.Client, base, recibo string) string {
 }
 
 // clasificarReciboJbpm interpreta la respuesta de consulta_recibo. Una colección vacía significa que el JBPM no
-// conoce el recibo; una forma que no se reconoce o una fecha ilegible deja el recibo sin verificar.
+// conoce el recibo ("Recibo no encontrado"); una forma que no se reconoce o una fecha ilegible deja el recibo sin verificar.
 func clasificarReciboJbpm(cuerpo interface{}) string {
 	raiz, ok := cuerpo.(map[string]interface{})
 	if !ok {
@@ -402,10 +421,10 @@ func clasificarReciboJbpm(cuerpo interface{}) string {
 	case map[string]interface{}:
 		recibo = v
 	case nil:
-		return ReciboSinRecibo
+		return ReciboNoEncontrado
 	}
 	if recibo == nil {
-		return ReciboSinRecibo
+		return ReciboNoEncontrado
 	}
 	if fmt.Sprint(recibo["estado"]) == "A" && fmt.Sprint(recibo["pago"]) == "S" {
 		return ReciboPago

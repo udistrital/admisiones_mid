@@ -360,7 +360,7 @@ paths:
     get:
       tags:
       - admision
-      description: Lista, paginado, a los aspirantes de pregrado del periodo con ficha activa del examen de Estado (SNP), de cualquier estado de inscripción. Facultad y programa son solo filtros. Devuelve los contadores con y sin ficha y verifica el pago del recibo únicamente de las filas de la página (Pago, Pendiente pago, Vencido, Sin recibo o Sin verificar).
+      description: Lista, paginado, a los aspirantes de pregrado del periodo con ficha activa del examen de Estado (SNP), de cualquier estado de inscripción. Facultad y programa son solo filtros. Devuelve los contadores con y sin ficha y verifica el pago del recibo únicamente de las filas de la página (Pago, Pendiente pago, Vencido, Sin recibo, Recibo no encontrado o Sin verificar; lo que no responde dentro del presupuesto de la página queda Sin verificar).
       operationId: AdmisionController.GetListadoSnpPregrado
       parameters:
       - in: query

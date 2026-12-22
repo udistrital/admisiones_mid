@@ -236,8 +236,8 @@ func TestClasificarRecibo(t *testing.T) {
 		{"inactivo pero a tiempo", cuerpoRecibo("I", "N", futuro), ReciboPendiente},
 		{"fecha ilegible", cuerpoRecibo("A", "N", "mañana"), ReciboSinVerificar},
 		{"sin fecha", map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": []interface{}{map[string]interface{}{"estado": "A"}}}}, ReciboSinVerificar},
-		{"coleccion vacia", map[string]interface{}{"reciboCollection": map[string]interface{}{}}, ReciboSinRecibo},
-		{"lista vacia", map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": []interface{}{}}}, ReciboSinRecibo},
+		{"coleccion vacia", map[string]interface{}{"reciboCollection": map[string]interface{}{}}, ReciboNoEncontrado},
+		{"lista vacia", map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": []interface{}{}}}, ReciboNoEncontrado},
 		{"un solo recibo como objeto", map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": map[string]interface{}{"estado": "A", "pago": "S"}}}, ReciboPago},
 		{"forma desconocida", map[string]interface{}{"otra": 1}, ReciboSinVerificar},
 		{"no es objeto", []interface{}{1}, ReciboSinVerificar},
@@ -290,8 +290,8 @@ func TestEstadosRecibosJbpm(t *testing.T) {
 	cachePagoMu.Unlock()
 
 	cfg := configListadoSnp{TrabajadoresPago: 2, TimeoutPago: 2 * time.Second, CachePago: time.Minute, CacheNoPago: time.Minute}
-	res := estadosRecibosJbpm([]string{"PAGADO/1", "DESCONOCIDO/1", "CAIDO/1", "BASURA/1", "", "0/<nil>", "PAGADO/1"}, cfg)
-	quiere := map[string]string{"PAGADO/1": ReciboPago, "DESCONOCIDO/1": ReciboSinRecibo, "CAIDO/1": ReciboSinVerificar,
+	res := estadosRecibosJbpm([]string{"PAGADO/1", "DESCONOCIDO/1", "CAIDO/1", "BASURA/1", "", "0/<nil>", "PAGADO/1"}, cfg, 0)
+	quiere := map[string]string{"PAGADO/1": ReciboPago, "DESCONOCIDO/1": ReciboNoEncontrado, "CAIDO/1": ReciboSinVerificar,
 		"BASURA/1": ReciboSinVerificar, "": ReciboSinRecibo, "0/<nil>": ReciboSinRecibo}
 	for k, v := range quiere {
 		if res[k] != v {
@@ -307,7 +307,7 @@ func TestEstadosRecibosJbpm(t *testing.T) {
 
 	// segunda vuelta: lo conocido sale de la caché y "Sin verificar" se vuelve a preguntar
 	llamadas = 0
-	estadosRecibosJbpm([]string{"PAGADO/1", "DESCONOCIDO/1", "CAIDO/1", "BASURA/1"}, cfg)
+	estadosRecibosJbpm([]string{"PAGADO/1", "DESCONOCIDO/1", "CAIDO/1", "BASURA/1"}, cfg, 0)
 	if llamadas != 2 {
 		t.Fatalf("segunda vuelta: %d llamadas, quería 2 (solo los dos sin verificar)", llamadas)
 	}
@@ -321,7 +321,51 @@ func TestEstadosRecibosJbpmSinServidorQuedaSinVerificar(t *testing.T) {
 	cachePago = map[string]entradaCache{}
 	cachePagoMu.Unlock()
 	cfg := configListadoSnp{TrabajadoresPago: 2, TimeoutPago: time.Second, CachePago: time.Minute, CacheNoPago: time.Minute}
-	if r := estadosRecibosJbpm([]string{"X/1"}, cfg); r["X/1"] != ReciboSinVerificar {
+	if r := estadosRecibosJbpm([]string{"X/1"}, cfg, 0); r["X/1"] != ReciboSinVerificar {
 		t.Fatalf("estado %q", r["X/1"])
+	}
+}
+
+// Con presupuesto corto, lo que no alcanza a responder sale "Sin verificar", la página no espera más y esos recibos no
+// se guardan en la caché (el siguiente intento los vuelve a preguntar).
+func TestEstadosRecibosJbpmPresupuestoDePagina(t *testing.T) {
+	var llamadas, maxSim int32
+	lento := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&llamadas, 1)
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+		w.Write([]byte(`{"reciboCollection":{"recibo":[{"estado":"A","pago":"S"}]}}`))
+	}))
+	defer lento.Close()
+	_ = maxSim
+	antes := beego.AppConfig.String("ConsultarReciboJbpmService")
+	beego.AppConfig.Set("ConsultarReciboJbpmService", lento.URL+"/")
+	defer beego.AppConfig.Set("ConsultarReciboJbpmService", antes)
+	cachePagoMu.Lock()
+	cachePago = map[string]entradaCache{}
+	cachePagoMu.Unlock()
+
+	cfg := configListadoSnp{TrabajadoresPago: 2, TimeoutPago: 15 * time.Second, CachePago: time.Minute, CacheNoPago: time.Minute}
+	recibos := []string{"A/1", "B/1", "C/1", "D/1", "E/1", "F/1"}
+	inicio := time.Now()
+	res := estadosRecibosJbpm(recibos, cfg, 300*time.Millisecond)
+	if d := time.Since(inicio); d > time.Second {
+		t.Fatalf("esperó %s con un presupuesto de 300 ms", d)
+	}
+	for _, r := range recibos {
+		if res[r] != ReciboSinVerificar {
+			t.Errorf("%s: %q", r, res[r])
+		}
+	}
+	if n := atomic.LoadInt32(&llamadas); n > 2 {
+		t.Errorf("con 2 trabajadores y el presupuesto agotado se intentaron %d consultas", n)
+	}
+	cachePagoMu.Lock()
+	guardados := len(cachePago)
+	cachePagoMu.Unlock()
+	if guardados != 0 {
+		t.Errorf("la caché guardó %d recibos sin verificar", guardados)
 	}
 }
