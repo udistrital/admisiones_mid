@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,6 +92,7 @@ type FilaListadoSnp struct {
 	NotaFinal       interface{} `json:"NotaFinal"`
 	Recibo          string      `json:"Recibo"`
 	EstadoRecibo    string      `json:"EstadoRecibo"`
+	FechaLimite     string      `json:"FechaLimite,omitempty"` // AAAA-MM-DD; solo en recibos pendientes o vencidos que el JBPM conoce
 }
 
 // ListadoSnpPregrado es la respuesta del endpoint.
@@ -103,6 +105,9 @@ type ListadoSnpPregrado struct {
 	ConFicha        int              `json:"ConFicha"`                  // aspirantes de pregrado del periodo con ficha activa (dentro del filtro)
 	SinFicha        int              `json:"SinFicha"`                  // inscripciones activas de pregrado del periodo sin ficha (dentro del filtro)
 	SinDatosPersona bool             `json:"SinDatosPersona,omitempty"` // no se pudieron consultar nombres, documentos o correos
+	Busqueda        string           `json:"Busqueda,omitempty"`        // texto buscado (SNP, documento o nombre); si viene, el listado son solo las coincidencias
+	Coincidencias   int              `json:"Coincidencias"`             // con Busqueda: fichas que coinciden dentro del periodo y el filtro
+	Truncado        bool             `json:"Truncado,omitempty"`        // con Busqueda: hubo más coincidencias de las que se traen; hay que precisar el texto
 	Filas           []FilaListadoSnp `json:"Filas"`
 }
 
@@ -140,6 +145,10 @@ type clientesListadoSnp interface {
 	ContarInscripciones(periodo int, programas []int) (int, error)
 	// PaginaFichas devuelve las fichas de [offset, offset+limite) ordenadas por Id; programa 0 = todo el pregrado.
 	PaginaFichas(periodo, programa, offset, limite int) ([]fichaListado, error)
+	// BuscarFichas devuelve las fichas activas del periodo (y del programa, si es > 0) cuyo SNP o documento del examen
+	// contienen el texto, o cuya persona tiene un nombre o un documento que lo contiene. Trae a lo sumo `tope`
+	// coincidencias; truncado indica que había más. Ordenadas por Id de ficha.
+	BuscarFichas(periodo, programa int, texto string, tope int) (fichas []fichaListado, truncado bool, err error)
 	// Personas resuelve nombre, correo, teléfono y documentos de varias personas en una consulta por tipo de dato.
 	Personas(ids []int) (map[int]personaListado, error)
 }
@@ -152,7 +161,7 @@ type consultaEstadosRecibo func(recibos []string) map[string]string
 // Punto de entrada
 
 // ConsultarListadoSnpPregrado es el servicio detrás de GET /v1/admision/listado-snp-pregrado.
-func ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento int) requestresponse.APIResponse {
+func ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento int, busqueda string) requestresponse.APIResponse {
 	cfg := leerConfiguracionListadoSnp()
 	if limite <= 0 {
 		limite = cfg.LimiteDefecto
@@ -167,7 +176,7 @@ func ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazami
 	pago := func(recibos []string) map[string]string {
 		return estadosRecibosJbpm(recibos, cfg, cfg.PresupuestoPagina)
 	}
-	res, err := construirListadoSnp(periodo, programa, facultad, limite, desplazamiento, cli, pago, cfg.TrabajadoresPago)
+	res, err := construirListadoSnp(periodo, programa, facultad, limite, desplazamiento, strings.TrimSpace(busqueda), cli, pago, cfg.TrabajadoresPago)
 	if err != nil {
 		return respuesta502(err, "No se pudo consultar el listado: "+err.Error()+".")
 	}
@@ -182,9 +191,9 @@ type tramoFichas struct {
 	cuantas  int
 }
 
-func construirListadoSnp(periodo, programa, facultad, limite, desplazamiento int, cli clientesListadoSnp, pago consultaEstadosRecibo, trabajadores int) (ListadoSnpPregrado, error) {
+func construirListadoSnp(periodo, programa, facultad, limite, desplazamiento int, busqueda string, cli clientesListadoSnp, pago consultaEstadosRecibo, trabajadores int) (ListadoSnpPregrado, error) {
 	res := ListadoSnpPregrado{PeriodoId: periodo, ProgramaId: programa, FacultadId: facultad,
-		Limite: limite, Desplazamiento: desplazamiento, Filas: []FilaListadoSnp{}}
+		Limite: limite, Desplazamiento: desplazamiento, Busqueda: busqueda, Filas: []FilaListadoSnp{}}
 
 	// Alcance: el programa manda sobre la facultad; sin ninguno se toma todo el pregrado del periodo (alcance nil).
 	var alcance []int
@@ -236,8 +245,24 @@ func construirListadoSnp(periodo, programa, facultad, limite, desplazamiento int
 	}
 
 	// Página: se recorren los tramos y se pide a cada uno solo la parte que cae en [desplazamiento, desplazamiento+limite).
+	// Con búsqueda, las coincidencias se traen completas (son pocas, con tope) y se pagina en memoria.
 	var fichas []fichaListado
 	inicio, restante := desplazamiento, limite
+	if busqueda != "" {
+		coincidencias, truncado, err := buscarEnAlcance(cli, periodo, programa, alcance, busqueda)
+		if err != nil {
+			return res, err
+		}
+		res.Coincidencias, res.Truncado = len(coincidencias), truncado
+		if desplazamiento < len(coincidencias) {
+			fin := desplazamiento + limite
+			if fin > len(coincidencias) {
+				fin = len(coincidencias)
+			}
+			fichas = coincidencias[desplazamiento:fin]
+		}
+		tramos = nil
+	}
 	for _, t := range tramos {
 		if restante <= 0 {
 			break
@@ -291,6 +316,33 @@ func construirListadoSnp(periodo, programa, facultad, limite, desplazamiento int
 	return res, nil
 }
 
+// topeBusquedaSnp es cuántas coincidencias se traen como máximo por cada forma de buscar y cuántas personas se
+// resuelven a fichas. Si se rebasa, la respuesta lleva Truncado y el cliente pide precisar el texto.
+const topeBusquedaSnp = 300
+
+// buscarEnAlcance busca el texto en todo el periodo (o en el programa) y deja solo las fichas del alcance de la
+// facultad, si lo hay (alcance nil = sin filtro de facultad; con programa, el alcance es ese programa).
+func buscarEnAlcance(cli clientesListadoSnp, periodo, programa int, alcance []int, texto string) ([]fichaListado, bool, error) {
+	fichas, truncado, err := cli.BuscarFichas(periodo, programa, texto, topeBusquedaSnp)
+	if err != nil {
+		return nil, false, err
+	}
+	if programa == 0 && alcance != nil {
+		dentro := map[int]bool{}
+		for _, p := range alcance {
+			dentro[p] = true
+		}
+		filtradas := fichas[:0:0]
+		for _, f := range fichas {
+			if dentro[f.ProgramaId] {
+				filtradas = append(filtradas, f)
+			}
+		}
+		fichas = filtradas
+	}
+	return fichas, truncado, nil
+}
+
 // armarFilasListado une cada ficha con los datos de su persona y el estado de su recibo. Un recibo que falta en
 // estados queda "Sin verificar" (listado de pantalla). Nunca devuelve nil, para que el JSON lleve [] y no null.
 func armarFilasListado(fichas []fichaListado, desplazamiento int, personas map[int]personaListado, estados map[string]string) []FilaListadoSnp {
@@ -308,6 +360,9 @@ func armarFilasListado(fichas []fichaListado, desplazamiento int, personas map[i
 			TipoInscripcion: f.Tipo, Estado: f.Estado, EstadoCodigo: f.EstadoCodigo, NotaFinal: f.NotaFinal,
 			Recibo: f.Recibo, EstadoRecibo: estado,
 		})
+		if estado == ReciboPendiente || estado == ReciboVencido {
+			filas[len(filas)-1].FechaLimite = fechaLimiteConocida(f.Recibo)
+		}
 	}
 	return filas
 }
@@ -417,6 +472,39 @@ func resolverRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto tim
 	return res, noProcesados
 }
 
+// fechasLimiteRecibo guarda, por número de recibo, la fecha límite de pago (AAAA-MM-DD) que informó el JBPM en la última
+// consulta de un recibo pendiente o vencido. Es un dato accesorio para explicar el estado: no interviene en la clasificación.
+var (
+	fechasLimiteMu     sync.Mutex
+	fechasLimiteRecibo = map[string]string{}
+)
+
+func fechaLimiteConocida(recibo string) string {
+	fechasLimiteMu.Lock()
+	defer fechasLimiteMu.Unlock()
+	return fechasLimiteRecibo[strings.TrimSpace(recibo)]
+}
+
+// fechaLimiteReciboJbpm extrae la fecha límite (solo el día) de la respuesta del JBPM; vacío si no viene.
+func fechaLimiteReciboJbpm(cuerpo interface{}) string {
+	raiz, _ := cuerpo.(map[string]interface{})
+	coleccion, _ := raiz["reciboCollection"].(map[string]interface{})
+	var recibo map[string]interface{}
+	switch v := coleccion["recibo"].(type) {
+	case []interface{}:
+		if len(v) > 0 {
+			recibo, _ = v[0].(map[string]interface{})
+		}
+	case map[string]interface{}:
+		recibo = v
+	}
+	f, _ := recibo["fecha_extraordinario"].(string)
+	if len(f) >= 10 {
+		return f[:10]
+	}
+	return ""
+}
+
 func consultarReciboJbpm(ctx context.Context, cliente *http.Client, base, recibo string) string {
 	req, err := http.NewRequestWithContext(ctx, "GET", base+"consulta_recibo/"+recibo, nil)
 	if err != nil {
@@ -435,7 +523,15 @@ func consultarReciboJbpm(ctx context.Context, cliente *http.Client, base, recibo
 	if err := json.NewDecoder(resp.Body).Decode(&cuerpo); err != nil {
 		return ReciboSinVerificar
 	}
-	return clasificarReciboJbpm(cuerpo)
+	estado := clasificarReciboJbpm(cuerpo)
+	if estado == ReciboPendiente || estado == ReciboVencido {
+		if f := fechaLimiteReciboJbpm(cuerpo); f != "" {
+			fechasLimiteMu.Lock()
+			fechasLimiteRecibo[recibo] = f
+			fechasLimiteMu.Unlock()
+		}
+	}
+	return estado
 }
 
 // clasificarReciboJbpm interpreta la respuesta de consulta_recibo. Una colección vacía significa que el JBPM no
@@ -540,6 +636,11 @@ func (c *clientesHTTPListadoSnp) PaginaFichas(periodo, programa, offset, limite 
 	if err != nil {
 		return nil, err
 	}
+	return fichasDeRegistros(l), nil
+}
+
+// fichasDeRegistros convierte los registros de inscripcion_pregrado en fichas; descarta los que no traen sus ids.
+func fichasDeRegistros(l []map[string]interface{}) []fichaListado {
 	var res []fichaListado
 	for _, r := range l {
 		ins, _ := r["InscripcionId"].(map[string]interface{})
@@ -564,7 +665,226 @@ func (c *clientesHTTPListadoSnp) PaginaFichas(periodo, programa, offset, limite 
 			res = append(res, f)
 		}
 	}
+	return res
+}
+
+// palabrasDeBusqueda limpia el texto buscado: quita los caracteres que el CRUD interpreta (coma, dos puntos, barra,
+// comillas, porcentaje) y lo separa en palabras.
+func palabrasDeBusqueda(texto string) []string {
+	limpio := strings.Map(func(r rune) rune {
+		switch r {
+		case ',', ':', '|', '%', '"', '\'', '&', '#', '+', '=', '?', '\\':
+			return ' '
+		}
+		return r
+	}, texto)
+	return strings.Fields(limpio)
+}
+
+func nombreContieneTodas(nombre string, palabras []string) bool {
+	n := strings.ToLower(nombre)
+	for _, w := range palabras {
+		if !strings.Contains(n, strings.ToLower(w)) {
+			return false
+		}
+	}
+	return true
+}
+
+func soloDigitos(t string) bool {
+	if t == "" {
+		return false
+	}
+	for _, r := range t {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// BuscarFichas: el SNP y el documento del examen se buscan directo en la ficha; el nombre y el documento actual de la
+// persona se buscan en terceros, se dejan las personas con inscripción de pregrado en el periodo y de cada una se
+// traen sus fichas (el CRUD de fichas no admite varias personas en un solo filtro).
+func (c *clientesHTTPListadoSnp) BuscarFichas(periodo, programa int, texto string, tope int) ([]fichaListado, bool, error) {
+	palabras := palabrasDeBusqueda(texto)
+	if len(palabras) == 0 {
+		return nil, false, nil
+	}
+	texto = strings.Join(palabras, " ")
+	// El CRUD solo aplica la última condición si se repite el campo: se filtra por la palabra más larga y el resto
+	// de las palabras se comprueba aquí sobre el nombre completo.
+	principal := palabras[0]
+	for _, w := range palabras {
+		if len(w) > len(principal) {
+			principal = w
+		}
+	}
+	enc := url.QueryEscape(principal)
+	base := consultaFichasListado(periodo, programa)
+	truncado := false
+	porFicha := map[int]fichaListado{}
+	var mu sync.Mutex
+	var errores []error
+	agregar := func(fs []fichaListado, hayMas bool, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			errores = append(errores, err)
+			return
+		}
+		truncado = truncado || hayMas
+		for _, f := range fs {
+			porFicha[f.FichaId] = f
+		}
+	}
+	directa := func(filtro string) ([]fichaListado, bool, error) {
+		l, err := c.lista(c.inscripcion + "inscripcion_pregrado?sortby=Id&order=asc&limit=" + strconv.Itoa(tope) + "&query=" + base + "," + filtro)
+		if err != nil {
+			return nil, false, err
+		}
+		return fichasDeRegistros(l), len(l) >= tope, nil
+	}
+
+	var wg sync.WaitGroup
+	lanzar := func(f func()) {
+		wg.Add(1)
+		go func() { defer wg.Done(); f() }()
+	}
+	if len(palabras) == 1 { // un SNP y un documento no llevan espacios
+		lanzar(func() { agregar(directa("CodigoIcfes__icontains:" + enc)) })
+	}
+	if soloDigitos(texto) {
+		lanzar(func() { agregar(directa("NumeroIdentificacionIcfes__icontains:" + enc)) })
+	}
+	lanzar(func() { // por la persona (nombre o documento actual)
+		personas, err := c.personasCoincidentes(periodo, programa, palabras, enc, soloDigitos(texto))
+		if err != nil {
+			agregar(nil, false, err)
+			return
+		}
+		fs, hayMas, err := c.fichasDePersonas(personas, base)
+		agregar(fs, hayMas, err)
+	})
+	wg.Wait()
+	if len(errores) > 0 {
+		return nil, false, errores[0]
+	}
+	res := make([]fichaListado, 0, len(porFicha))
+	for _, f := range porFicha {
+		res = append(res, f)
+	}
+	sort.Slice(res, func(i, j int) bool { return res[i].FichaId < res[j].FichaId })
+	if len(res) > tope {
+		res, truncado = res[:tope], true
+	}
+	return res, truncado, nil
+}
+
+// topeFichasDePersonas es cuántas personas coincidentes se resuelven a sus fichas.
+const topeFichasDePersonas = 50
+
+// personasCoincidentes devuelve las personas con inscripción activa de pregrado en el periodo (y programa) cuyo nombre
+// contiene todas las palabras o cuyo documento actual contiene el texto (si es numérico). Se parte de las inscritas del
+// periodo, que son pocas, y se consulta terceros por trozos: filtrar primero en terceros toparía con el límite de
+// coincidencias de toda la universidad y dejaría fuera a personas del periodo.
+func (c *clientesHTTPListadoSnp) personasCoincidentes(periodo, programa int, palabras []string, enc string, numerico bool) ([]int, error) {
+	qIns := "Activo:true,PeriodoId:" + strconv.Itoa(periodo) + ",TipoInscripcionId.NivelId:1"
+	if programa > 0 {
+		qIns += ",ProgramaAcademicoId:" + strconv.Itoa(programa)
+	}
+	l, err := c.lista(c.inscripcion + "inscripcion?limit=0&fields=PersonaId&query=" + qIns)
+	if err != nil {
+		return nil, err
+	}
+	vistos := map[int]bool{}
+	var inscritas []int
+	for _, r := range l {
+		if id, ok := entero(r["PersonaId"]); ok && !vistos[id] {
+			vistos[id] = true
+			inscritas = append(inscritas, id)
+		}
+	}
+	sort.Ints(inscritas)
+	partes := trozos(len(inscritas), 100)
+	encontradas := make([][]int, len(partes))
+	errores := make([]error, len(partes))
+	ejecutarEnParalelo(len(partes), c.cfg.Trabajadores, func(i int) {
+		trozo := inscritas[partes[i][0]:partes[i][1]]
+		textos := make([]string, len(trozo))
+		for k, id := range trozo {
+			textos[k] = strconv.Itoa(id)
+		}
+		lista := strings.Join(textos, "|")
+		porNombre, err := c.lista(c.terceros + "tercero?limit=0&fields=Id,NombreCompleto&query=Activo:true,Id__in:" + lista + ",NombreCompleto__icontains:" + enc)
+		if err != nil {
+			errores[i] = err
+			return
+		}
+		for _, r := range porNombre {
+			if id, ok := entero(r["Id"]); ok && nombreContieneTodas(valorTexto(r["NombreCompleto"]), palabras) {
+				encontradas[i] = append(encontradas[i], id)
+			}
+		}
+		if numerico {
+			porDocumento, err := c.lista(c.terceros + "datos_identificacion?limit=0&fields=Numero,TerceroId&query=Activo:true,TerceroId.Id__in:" + lista + ",Numero__icontains:" + enc)
+			if err != nil {
+				errores[i] = err
+				return
+			}
+			for _, r := range porDocumento {
+				ter, _ := r["TerceroId"].(map[string]interface{})
+				if id, ok := entero(ter["Id"]); ok {
+					encontradas[i] = append(encontradas[i], id)
+				}
+			}
+		}
+	})
+	unicas := map[int]bool{}
+	var res []int
+	for i := range partes {
+		if errores[i] != nil {
+			return nil, errores[i]
+		}
+		for _, id := range encontradas[i] {
+			if !unicas[id] {
+				unicas[id] = true
+				res = append(res, id)
+			}
+		}
+	}
+	sort.Ints(res)
 	return res, nil
+}
+
+// fichasDePersonas trae las fichas de cada persona (hasta topeFichasDePersonas personas, en paralelo): el CRUD de
+// fichas no admite varias personas en un solo filtro.
+func (c *clientesHTTPListadoSnp) fichasDePersonas(conInscripcion []int, base string) ([]fichaListado, bool, error) {
+	if len(conInscripcion) == 0 {
+		return nil, false, nil
+	}
+	truncado := false
+	if len(conInscripcion) > topeFichasDePersonas {
+		conInscripcion, truncado = conInscripcion[:topeFichasDePersonas], true
+	}
+	resultados := make([][]fichaListado, len(conInscripcion))
+	errores := make([]error, len(conInscripcion))
+	ejecutarEnParalelo(len(conInscripcion), c.cfg.Trabajadores, func(i int) {
+		l, err := c.lista(c.inscripcion + "inscripcion_pregrado?sortby=Id&order=asc&limit=0&query=" + base + ",InscripcionId.PersonaId:" + strconv.Itoa(conInscripcion[i]))
+		if err != nil {
+			errores[i] = err
+			return
+		}
+		resultados[i] = fichasDeRegistros(l)
+	})
+	var res []fichaListado
+	for i := range conInscripcion {
+		if errores[i] != nil {
+			return nil, false, errores[i]
+		}
+		res = append(res, resultados[i]...)
+	}
+	return res, truncado, nil
 }
 
 // valorTexto convierte a texto un valor del CRUD; nil y "<nil>" quedan vacíos.

@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +24,7 @@ type falsoListado struct {
 	errPagina   error
 
 	paginasPedidas [][3]int // programa, offset, limite
+	busquedas      [][2]interface{}
 }
 
 func (f *falsoListado) ProgramasDeFacultad(fac int) ([]int, error) { return f.facultades[fac], nil }
@@ -63,6 +65,27 @@ func (f *falsoListado) PaginaFichas(periodo, programa, offset, limite int) ([]fi
 		return nil, nil
 	}
 	return src[offset:fin], nil
+}
+
+func (f *falsoListado) BuscarFichas(periodo, programa int, texto string, tope int) ([]fichaListado, bool, error) {
+	f.busquedas = append(f.busquedas, [2]interface{}{programa, texto})
+	if f.errPagina != nil {
+		return nil, false, f.errPagina
+	}
+	var res []fichaListado
+	src := f.todas()
+	if programa != 0 {
+		src = f.fichas[programa]
+	}
+	for _, x := range src {
+		if strings.Contains(strings.ToLower(x.Snp), strings.ToLower(texto)) {
+			res = append(res, x)
+		}
+	}
+	if len(res) > tope {
+		return res[:tope], true, nil
+	}
+	return res, false, nil
 }
 
 func (f *falsoListado) Personas(ids []int) (map[int]personaListado, error) {
@@ -108,7 +131,7 @@ func pagoFijo(estado string) consultaEstadosRecibo {
 
 func TestListadoTodoElPregradoUnaSolaConsulta(t *testing.T) {
 	f := nuevoFalsoListado()
-	res, err := construirListadoSnp(79, 0, 0, 4, 2, f, pagoFijo(ReciboPago), 4)
+	res, err := construirListadoSnp(79, 0, 0, 4, 2, "", f, pagoFijo(ReciboPago), 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +152,7 @@ func TestListadoTodoElPregradoUnaSolaConsulta(t *testing.T) {
 func TestListadoFacultadArmaLaPaginaPorTramos(t *testing.T) {
 	f := nuevoFalsoListado()
 	// 84 tiene 5 y 99 tiene 3: la ventana [4, 7) toma 1 de 84 y 3 de 99
-	res, err := construirListadoSnp(79, 0, 14, 4, 4, f, pagoFijo(ReciboPago), 4)
+	res, err := construirListadoSnp(79, 0, 14, 4, 4, "", f, pagoFijo(ReciboPago), 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +176,7 @@ func TestListadoFacultadArmaLaPaginaPorTramos(t *testing.T) {
 
 func TestListadoProgramaManda_SobreFacultad(t *testing.T) {
 	f := nuevoFalsoListado()
-	res, err := construirListadoSnp(79, 115, 14, 10, 0, f, pagoFijo(ReciboPago), 4)
+	res, err := construirListadoSnp(79, 115, 14, 10, 0, "", f, pagoFijo(ReciboPago), 4)
 	if err != nil || res.ConFicha != 2 || len(res.Filas) != 2 {
 		t.Fatalf("res %+v err %v", res, err)
 	}
@@ -161,7 +184,7 @@ func TestListadoProgramaManda_SobreFacultad(t *testing.T) {
 
 func TestListadoFacultadSinProgramasDevuelveVacioNoNulo(t *testing.T) {
 	f := nuevoFalsoListado()
-	res, err := construirListadoSnp(79, 0, 77, 10, 0, f, pagoFijo(ReciboPago), 4)
+	res, err := construirListadoSnp(79, 0, 77, 10, 0, "", f, pagoFijo(ReciboPago), 4)
 	if err != nil || res.ConFicha != 0 || res.Filas == nil || len(res.Filas) != 0 {
 		t.Fatalf("res %+v err %v", res, err)
 	}
@@ -170,7 +193,7 @@ func TestListadoFacultadSinProgramasDevuelveVacioNoNulo(t *testing.T) {
 func TestListadoSinFichaNuncaNegativo(t *testing.T) {
 	f := nuevoFalsoListado()
 	f.inscritas = 3
-	res, _ := construirListadoSnp(79, 0, 0, 5, 0, f, pagoFijo(ReciboPago), 4)
+	res, _ := construirListadoSnp(79, 0, 0, 5, 0, "", f, pagoFijo(ReciboPago), 4)
 	if res.SinFicha != 0 {
 		t.Fatalf("sin ficha %d", res.SinFicha)
 	}
@@ -179,7 +202,7 @@ func TestListadoSinFichaNuncaNegativo(t *testing.T) {
 func TestListadoFallaDeLasPersonasNoTumbaLaPagina(t *testing.T) {
 	f := nuevoFalsoListado()
 	f.errPersonas = errors.New("terceros caído")
-	res, err := construirListadoSnp(79, 0, 0, 3, 0, f, pagoFijo(ReciboPago), 4)
+	res, err := construirListadoSnp(79, 0, 0, 3, 0, "", f, pagoFijo(ReciboPago), 4)
 	if err != nil || !res.SinDatosPersona || len(res.Filas) != 3 || res.Filas[0].Nombre != "" {
 		t.Fatalf("res %+v err %v", res, err)
 	}
@@ -188,7 +211,7 @@ func TestListadoFallaDeLasPersonasNoTumbaLaPagina(t *testing.T) {
 func TestListadoFallaDeLaPaginaSePropaga(t *testing.T) {
 	f := nuevoFalsoListado()
 	f.errPagina = errors.New("crud caído")
-	if _, err := construirListadoSnp(79, 0, 0, 3, 0, f, pagoFijo(ReciboPago), 4); err == nil {
+	if _, err := construirListadoSnp(79, 0, 0, 3, 0, "", f, pagoFijo(ReciboPago), 4); err == nil {
 		t.Fatal("debía fallar")
 	}
 }
@@ -196,7 +219,7 @@ func TestListadoFallaDeLaPaginaSePropaga(t *testing.T) {
 func TestListadoReciboSinRespuestaQuedaSinVerificar(t *testing.T) {
 	f := nuevoFalsoListado()
 	vacio := func(recibos []string) map[string]string { return map[string]string{} }
-	res, _ := construirListadoSnp(79, 0, 0, 2, 0, f, vacio, 4)
+	res, _ := construirListadoSnp(79, 0, 0, 2, 0, "", f, vacio, 4)
 	if res.Filas[0].EstadoRecibo != ReciboSinVerificar {
 		t.Fatalf("estado %q", res.Filas[0].EstadoRecibo)
 	}
@@ -209,7 +232,7 @@ func TestListadoLaConsultaDePagoRecibeSoloLaPagina(t *testing.T) {
 		pedidos = append(pedidos, r...)
 		return pagoFijo(ReciboPago)(r)
 	}
-	construirListadoSnp(79, 0, 0, 2, 0, f, pago, 4)
+	construirListadoSnp(79, 0, 0, 2, 0, "", f, pago, 4)
 	if len(pedidos) != 2 {
 		t.Fatalf("pidió %d recibos para una página de 2", len(pedidos))
 	}
@@ -473,5 +496,99 @@ func TestDescargaFalloRealSiEsSinVerificar(t *testing.T) {
 	res := estadosRecibosJbpmDescarga([]string{"CAIDO/1", "PAGADO/1"}, cfg, 10*time.Second)
 	if res["CAIDO/1"] != ReciboSinVerificar || res["PAGADO/1"] != ReciboPago {
 		t.Fatalf("%v", res)
+	}
+}
+
+// ---- búsqueda ---------------------------------------------------------------------------------------------------
+
+func fichasConSnp(programa, desde int, snps ...string) []fichaListado {
+	var res []fichaListado
+	for i, snp := range snps {
+		res = append(res, fichaListado{FichaId: desde + i, InscripcionId: 1000 + desde + i, PersonaId: 5000 + desde + i,
+			ProgramaId: programa, Snp: snp, Recibo: "A/1"})
+	}
+	return res
+}
+
+func TestBusquedaPaginaLasCoincidenciasYDejaLosContadores(t *testing.T) {
+	f := nuevoFalsoListado()
+	f.fichas[84] = fichasConSnp(84, 1, "AC1", "XX2", "AC3", "AC4", "AC5")
+	res, err := construirListadoSnp(79, 0, 0, 2, 2, "ac", f, pagoFijo(ReciboPago), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4 fichas de 84 con "AC" + las 3 de 99 y las 2 de 115 (todas "AC1") = 9; los contadores siguen siendo los del alcance
+	if res.Busqueda != "ac" || res.Coincidencias != 9 || res.ConFicha != 10 {
+		t.Fatalf("coincidencias %d, con ficha %d", res.Coincidencias, res.ConFicha)
+	}
+	if len(res.Filas) != 2 || res.Filas[0].Orden != 3 {
+		t.Fatalf("segunda página de las coincidencias: %+v", res.Filas)
+	}
+	if len(f.paginasPedidas) != 0 {
+		t.Fatalf("con búsqueda no se pagina en el CRUD: %v", f.paginasPedidas)
+	}
+}
+
+func TestBusquedaRespetaFacultadYPrograma(t *testing.T) {
+	f := nuevoFalsoListado()
+	f.fichas[84] = fichasConSnp(84, 1, "AC1", "AC2")
+	f.fichas[99] = fichasConSnp(99, 10, "AC3")
+	f.fichas[115] = fichasConSnp(115, 20, "AC4")
+	res, _ := construirListadoSnp(79, 0, 14, 25, 0, "AC", f, pagoFijo(ReciboPago), 4) // facultad 14 = 84 y 99
+	if res.Coincidencias != 3 || len(res.Filas) != 3 {
+		t.Fatalf("facultad: %d coincidencias, %d filas", res.Coincidencias, len(res.Filas))
+	}
+	res, _ = construirListadoSnp(79, 99, 14, 25, 0, "AC", f, pagoFijo(ReciboPago), 4) // el programa manda sobre la facultad
+	if res.Coincidencias != 1 || f.busquedas[len(f.busquedas)-1][0] != 99 {
+		t.Fatalf("programa: %+v búsquedas %v", res.Coincidencias, f.busquedas)
+	}
+}
+
+func TestBusquedaSinCoincidenciasYTruncada(t *testing.T) {
+	f := nuevoFalsoListado()
+	res, err := construirListadoSnp(79, 0, 0, 25, 0, "ZZZ", f, pagoFijo(ReciboPago), 4)
+	if err != nil || res.Coincidencias != 0 || res.Filas == nil || len(res.Filas) != 0 {
+		t.Fatalf("sin coincidencias: %+v %v", res, err)
+	}
+	var muchas []string
+	for i := 0; i < topeBusquedaSnp+5; i++ {
+		muchas = append(muchas, "AC")
+	}
+	f.fichas[84] = fichasConSnp(84, 1, muchas...)
+	res, _ = construirListadoSnp(79, 0, 0, 25, 0, "AC", f, pagoFijo(ReciboPago), 4)
+	if !res.Truncado || res.Coincidencias != topeBusquedaSnp {
+		t.Fatalf("truncado: %v, %d", res.Truncado, res.Coincidencias)
+	}
+}
+
+func TestBusquedaFallaSiElServicioFalla(t *testing.T) {
+	f := nuevoFalsoListado()
+	f.errPagina = fmt.Errorf("caído")
+	if _, err := construirListadoSnp(79, 0, 0, 25, 0, "AC", f, pagoFijo(ReciboPago), 4); err == nil {
+		t.Fatal("debía propagar el error")
+	}
+}
+
+func TestPalabrasDeBusquedaYNombre(t *testing.T) {
+	got := palabrasDeBusqueda("  juan,perez:x|y%  ")
+	if strings.Join(got, "-") != "juan-perez-x-y" {
+		t.Fatalf("%q", got)
+	}
+	if !nombreContieneTodas("PEREZ LUIS ", []string{"luis", "PEREZ"}) || nombreContieneTodas("PEREZ LUIS", []string{"luis", "gomez"}) {
+		t.Fatal("nombreContieneTodas")
+	}
+	if soloDigitos("") || !soloDigitos("0123") || soloDigitos("12a") {
+		t.Fatal("soloDigitos")
+	}
+}
+
+func TestFechaLimiteDelJbpm(t *testing.T) {
+	cuerpo := map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": []interface{}{
+		map[string]interface{}{"estado": "A", "pago": "N", "fecha_extraordinario": "2024-08-07T00:00:00.000-05:00"}}}}
+	if f := fechaLimiteReciboJbpm(cuerpo); f != "2024-08-07" {
+		t.Fatalf("%q", f)
+	}
+	if fechaLimiteReciboJbpm("basura") != "" || fechaLimiteReciboJbpm(map[string]interface{}{}) != "" {
+		t.Fatal("sin fecha debe ser vacío")
 	}
 }

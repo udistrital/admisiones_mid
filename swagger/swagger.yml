@@ -419,6 +419,10 @@ paths:
         description: Filas que se saltan
         type: integer
         format: int64
+      - in: query
+        name: busqueda
+        description: 'Texto a buscar dentro del periodo (y del filtro): SNP, documento del examen, documento actual o nombre de la persona; con él el listado son solo las coincidencias'
+        type: string
       responses:
         "200":
           description: '{}'

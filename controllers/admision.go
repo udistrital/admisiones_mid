@@ -146,6 +146,7 @@ func (c *AdmisionController) PostCargueSnp() {
 // @Param	facultad	query 	int	false	"Id de la facultad"
 // @Param	limite		query 	int	false	"Filas por página (por defecto 25, máximo 100)"
 // @Param	desplazamiento	query 	int	false	"Filas que se saltan"
+// @Param	busqueda	query 	string	false	"Texto a buscar dentro del periodo (y del filtro): SNP, documento del examen, documento actual o nombre de la persona; con él el listado son solo las coincidencias"
 // @Success 200 {}
 // @Failure 400 parámetros inválidos
 // @Failure 502 un servicio consultado no respondió
@@ -158,12 +159,13 @@ func (c *AdmisionController) GetListadoSnpPregrado() {
 	facultad, errFacultad := c.GetInt("facultad", 0)
 	limite, errLimite := c.GetInt("limite", 0)
 	desplazamiento, errDesp := c.GetInt("desplazamiento", 0)
+	busqueda := c.GetString("busqueda")
 
 	if errPeriodo != nil || errPrograma != nil || errFacultad != nil || errLimite != nil || errDesp != nil {
 		c.Ctx.Output.SetStatus(400)
 		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
 	} else {
-		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento)
+		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento, busqueda)
 		c.Ctx.Output.SetStatus(respuesta.Status)
 		c.Data["json"] = respuesta
 	}

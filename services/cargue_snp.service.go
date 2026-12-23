@@ -1323,6 +1323,9 @@ func (c *clientesHTTPCargueSnp) lista(urlp string) ([]map[string]interface{}, er
 		if s, ok := v["Status"].(float64); ok && s == 404 {
 			return nil, nil
 		}
+		if s, ok := v["Status"].(string); ok && s == "404" {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("respuesta inesperada del servicio: %v", v["Message"])
 	case nil:
 		return nil, nil
