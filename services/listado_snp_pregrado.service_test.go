@@ -369,3 +369,109 @@ func TestEstadosRecibosJbpmPresupuestoDePagina(t *testing.T) {
 		t.Errorf("la caché guardó %d recibos sin verificar", guardados)
 	}
 }
+
+// ---- descarga por bloques ----------------------------------------------------------------------------------------
+
+func TestBloqueDescargaIgnoraProgramasYAvanza(t *testing.T) {
+	f := nuevoFalsoListado() // 84: 5 fichas, 99: 3, 115: 2 (10 en total)
+	res, err := construirBloqueDescarga(79, 0, 4, f, pagoFijo(ReciboPago))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Total != 10 || len(res.Filas) != 4 || res.Siguiente != 4 || res.Terminado || res.SinProcesar != 0 {
+		t.Fatalf("bloque 1: %+v", res)
+	}
+	if f.paginasPedidas[0][0] != 0 {
+		t.Fatalf("la descarga no debe filtrar por programa: %v", f.paginasPedidas)
+	}
+	res, _ = construirBloqueDescarga(79, 8, 4, f, pagoFijo(ReciboPago))
+	if len(res.Filas) != 2 || res.Siguiente != 10 || !res.Terminado {
+		t.Fatalf("último bloque: %+v", res)
+	}
+	res, _ = construirBloqueDescarga(79, 10, 4, f, pagoFijo(ReciboPago))
+	if len(res.Filas) != 0 || !res.Terminado || res.Filas == nil {
+		t.Fatalf("pasado el final: %+v", res)
+	}
+}
+
+func TestBloqueDescargaDevuelveSoloElTramoResuelto(t *testing.T) {
+	f := nuevoFalsoListado()
+	// recibos: las 5 primeras fichas son "A/1", luego "B/1" (3) y "" (2). Se resuelve A pero no B: el tramo llega hasta la 5.ª.
+	soloA := func(recibos []string) map[string]string {
+		res := map[string]string{}
+		for _, r := range recibos {
+			if r != "B/1" {
+				res[r] = ReciboPago
+			}
+		}
+		return res
+	}
+	res, _ := construirBloqueDescarga(79, 0, 10, f, soloA)
+	if len(res.Filas) != 5 || res.SinProcesar != 5 || res.Siguiente != 5 || res.Terminado {
+		t.Fatalf("%+v", res)
+	}
+	// una fila resuelta DESPUÉS de una sin procesar no se devuelve: se vuelve a pedir desde Siguiente
+	for _, fila := range res.Filas {
+		if fila.Recibo == "" || fila.Recibo == "B/1" {
+			t.Fatalf("fila fuera del tramo inicial: %+v", fila)
+		}
+	}
+}
+
+func TestBloqueDescargaSinAvanceNoSeInventaProgreso(t *testing.T) {
+	f := nuevoFalsoListado()
+	nada := func(recibos []string) map[string]string { return map[string]string{} }
+	res, _ := construirBloqueDescarga(79, 0, 5, f, nada)
+	if len(res.Filas) != 0 || res.Siguiente != 0 || res.SinProcesar != 5 || res.Terminado {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestDescargaPresupuestoNoProcesadoNoEsSinVerificar(t *testing.T) {
+	lento := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+		w.Write([]byte(`{"reciboCollection":{"recibo":[{"estado":"A","pago":"S"}]}}`))
+	}))
+	defer lento.Close()
+	antes := beego.AppConfig.String("ConsultarReciboJbpmService")
+	beego.AppConfig.Set("ConsultarReciboJbpmService", lento.URL+"/")
+	defer beego.AppConfig.Set("ConsultarReciboJbpmService", antes)
+	cachePagoMu.Lock()
+	cachePago = map[string]entradaCache{}
+	cachePagoMu.Unlock()
+	cfg := configListadoSnp{TrabajadoresPago: 2, TimeoutPago: 15 * time.Second, CachePago: time.Minute, CacheNoPago: time.Minute}
+	res := estadosRecibosJbpmDescarga([]string{"", "A/1", "B/1", "C/1", "D/1"}, cfg, 300*time.Millisecond)
+	if res[""] != ReciboSinRecibo {
+		t.Errorf("el recibo vacío se resuelve sin JBPM: %q", res[""])
+	}
+	for _, r := range []string{"A/1", "B/1", "C/1", "D/1"} {
+		if v, ok := res[r]; ok {
+			t.Errorf("%s debía quedar sin procesar y salió %q", r, v)
+		}
+	}
+	// los mismos recibos con el listado de pantalla sí quedan "Sin verificar"
+	pantalla := estadosRecibosJbpm([]string{"A/1", "B/1"}, cfg, 300*time.Millisecond)
+	if pantalla["A/1"] != ReciboSinVerificar || pantalla["B/1"] != ReciboSinVerificar {
+		t.Errorf("pantalla: %v", pantalla)
+	}
+}
+
+func TestDescargaFalloRealSiEsSinVerificar(t *testing.T) {
+	var llamadas, maxSim int32
+	srv := jbpmFalso(t, &llamadas, &maxSim)
+	defer srv.Close()
+	antes := beego.AppConfig.String("ConsultarReciboJbpmService")
+	beego.AppConfig.Set("ConsultarReciboJbpmService", srv.URL+"/")
+	defer beego.AppConfig.Set("ConsultarReciboJbpmService", antes)
+	cachePagoMu.Lock()
+	cachePago = map[string]entradaCache{}
+	cachePagoMu.Unlock()
+	cfg := configListadoSnp{TrabajadoresPago: 2, TimeoutPago: 2 * time.Second, CachePago: time.Minute, CacheNoPago: time.Minute}
+	res := estadosRecibosJbpmDescarga([]string{"CAIDO/1", "PAGADO/1"}, cfg, 10*time.Second)
+	if res["CAIDO/1"] != ReciboSinVerificar || res["PAGADO/1"] != ReciboPago {
+		t.Fatalf("%v", res)
+	}
+}

@@ -170,6 +170,34 @@ func (c *AdmisionController) GetListadoSnpPregrado() {
 	c.ServeJSON()
 }
 
+// GetDescargaSnpPregrado ...
+// @Title GetDescargaSnpPregrado
+// @Description Devuelve un bloque de las fichas activas de SNP de pregrado de todo el periodo y de toda la universidad (sin filtrar por facultad ni programa) con el estado real de su recibo, para armar el archivo de descarga. Las filas que el presupuesto de tiempo de la llamada no alcanza a verificar no se devuelven: Siguiente indica desde dónde pedir el resto.
+// @Param	periodo		query 	int	true	"Id del periodo"
+// @Param	desplazamiento	query 	int	false	"Filas que se saltan (por defecto 0)"
+// @Param	limite		query 	int	false	"Filas por bloque (por defecto 100, máximo 200)"
+// @Success 200 {}
+// @Failure 400 parámetros inválidos
+// @Failure 502 un servicio consultado no respondió
+// @router /descarga-snp-pregrado [get]
+func (c *AdmisionController) GetDescargaSnpPregrado() {
+	defer errorhandler.HandlePanic(&c.Controller)
+
+	periodo, errPeriodo := c.GetInt("periodo")
+	desplazamiento, errDesp := c.GetInt("desplazamiento", 0)
+	limite, errLimite := c.GetInt("limite", 0)
+
+	if errPeriodo != nil || errDesp != nil || errLimite != nil {
+		c.Ctx.Output.SetStatus(400)
+		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
+	} else {
+		respuesta := services.ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite)
+		c.Ctx.Output.SetStatus(respuesta.Status)
+		c.Data["json"] = respuesta
+	}
+	c.ServeJSON()
+}
+
 // PostCriterioIcfes ...
 // @Title PostCriterioIcfes
 // @Description Agregar CriterioIcfes

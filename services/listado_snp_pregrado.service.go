@@ -287,13 +287,21 @@ func construirListadoSnp(periodo, programa, facultad, limite, desplazamiento int
 		personas = map[int]personaListado{}
 	}
 
+	res.Filas = armarFilasListado(fichas, desplazamiento, personas, estados)
+	return res, nil
+}
+
+// armarFilasListado une cada ficha con los datos de su persona y el estado de su recibo. Un recibo que falta en
+// estados queda "Sin verificar" (listado de pantalla). Nunca devuelve nil, para que el JSON lleve [] y no null.
+func armarFilasListado(fichas []fichaListado, desplazamiento int, personas map[int]personaListado, estados map[string]string) []FilaListadoSnp {
+	filas := make([]FilaListadoSnp, 0, len(fichas))
 	for i, f := range fichas {
 		p := personas[f.PersonaId]
 		estado, ok := estados[f.Recibo]
 		if !ok {
 			estado = ReciboSinVerificar
 		}
-		res.Filas = append(res.Filas, FilaListadoSnp{
+		filas = append(filas, FilaListadoSnp{
 			Orden: desplazamiento + i + 1, FichaId: f.FichaId, InscripcionId: f.InscripcionId, PersonaId: f.PersonaId,
 			ProgramaId: f.ProgramaId, Credencial: f.Credencial, Snp: f.Snp, DocumentoExamen: f.DocumentoExamen,
 			Documento: strings.Join(p.Documentos, " / "), Nombre: p.Nombre, Correo: p.Correo, Telefono: p.Telefono,
@@ -301,7 +309,7 @@ func construirListadoSnp(periodo, programa, facultad, limite, desplazamiento int
 			Recibo: f.Recibo, EstadoRecibo: estado,
 		})
 	}
-	return res, nil
+	return filas
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -317,14 +325,35 @@ func reciboSinNumero(r string) bool {
 	return r == "" || r == "0/<nil>" || r == "<nil>" || strings.HasPrefix(r, "0/")
 }
 
-// estadosRecibosJbpm resuelve el estado de cada recibo con una llamada al JBPM por recibo distinto. Usa a lo sumo
-// cfg.TrabajadoresPago llamadas a la vez y una caché por recibo: un recibo pagado se recuerda cfg.CachePago, los demás
-// estados cfg.CacheNoPago y "Sin verificar" no se recuerda (el siguiente intento vuelve a preguntar).
+// estadosRecibosJbpm es la función que consulta el pago de una lista de recibos para el listado de pantalla: devuelve
+// el estado de cada uno (una de las constantes Recibo*). Hoy hace una llamada al JBPM por recibo distinto; si el JBPM
+// ofrece una consulta por lote, solo se cambia esta función (y estadosRecibosJbpmDescarga).
 //
 // presupuesto es el tiempo total que se le da a toda la verificación (0 = sin presupuesto: cada consulta solo tiene el
-// límite cfg.TimeoutPago, que es lo que usa la descarga). Lo que no responda dentro del presupuesto queda "Sin verificar".
+// límite cfg.TimeoutPago). Lo que no responda dentro del presupuesto queda "Sin verificar".
 func estadosRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time.Duration) map[string]string {
+	res, noProcesados := resolverRecibosJbpm(recibos, cfg, presupuesto)
+	for r := range noProcesados {
+		res[r] = ReciboSinVerificar
+	}
+	return res
+}
+
+// estadosRecibosJbpmDescarga es lo mismo para la descarga por bloques, con una diferencia: lo que no alcanzó a
+// consultarse dentro del presupuesto NO aparece en el resultado (queda "sin procesar", el cliente lo vuelve a pedir),
+// y "Sin verificar" queda solo para los recibos cuya consulta falló de verdad (error, tiempo por consulta, respuesta ilegible).
+func estadosRecibosJbpmDescarga(recibos []string, cfg configListadoSnp, presupuesto time.Duration) map[string]string {
+	res, _ := resolverRecibosJbpm(recibos, cfg, presupuesto)
+	return res
+}
+
+// resolverRecibosJbpm es el núcleo de las dos: usa a lo sumo cfg.TrabajadoresPago llamadas a la vez y una caché por
+// recibo (un recibo pagado se recuerda cfg.CachePago, los demás estados cfg.CacheNoPago y "Sin verificar" no se
+// recuerda: el siguiente intento vuelve a preguntar). Devuelve el estado de los recibos resueltos y el conjunto de los
+// que el presupuesto no dejó consultar (ni intentados ni cortados a medias).
+func resolverRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time.Duration) (map[string]string, map[string]bool) {
 	res := map[string]string{}
+	noProcesados := map[string]bool{}
 	var pendientes []string
 	ahora := time.Now()
 	cachePagoMu.Lock()
@@ -345,7 +374,7 @@ func estadosRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time
 	}
 	cachePagoMu.Unlock()
 	if len(pendientes) == 0 {
-		return res
+		return res, noProcesados
 	}
 
 	cliente := &http.Client{Timeout: cfg.TimeoutPago}
@@ -356,18 +385,26 @@ func estadosRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time
 		ctx, cancelar = context.WithTimeout(ctx, presupuesto)
 		defer cancelar()
 	}
-	obtenidos := make([]string, len(pendientes))
+	obtenidos := make([]string, len(pendientes)) // "" = el presupuesto no alcanzó
 	ejecutarEnParalelo(len(pendientes), cfg.TrabajadoresPago, func(i int) {
 		if ctx.Err() != nil { // se acabó el presupuesto: esta consulta ni se intenta
-			obtenidos[i] = ReciboSinVerificar
 			return
 		}
-		obtenidos[i] = consultarReciboJbpm(ctx, cliente, base, strings.TrimSpace(pendientes[i]))
+		estado := consultarReciboJbpm(ctx, cliente, base, strings.TrimSpace(pendientes[i]))
+		if estado == ReciboSinVerificar && ctx.Err() != nil { // la cortó el presupuesto: no es un fallo del JBPM
+			return
+		}
+		obtenidos[i] = estado
 	})
 
 	cachePagoMu.Lock()
 	defer cachePagoMu.Unlock()
 	for i, r := range pendientes {
+		if obtenidos[i] == "" {
+			delete(res, r)
+			noProcesados[r] = true
+			continue
+		}
 		res[r] = obtenidos[i]
 		switch obtenidos[i] {
 		case ReciboSinVerificar:
@@ -377,7 +414,7 @@ func estadosRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time
 			cachePago[r] = entradaCache{expira: time.Now().Add(cfg.CacheNoPago), valor: obtenidos[i]}
 		}
 	}
-	return res
+	return res, noProcesados
 }
 
 func consultarReciboJbpm(ctx context.Context, cliente *http.Client, base, recibo string) string {
