@@ -255,6 +255,36 @@ paths:
           description: '{}'
         "404":
           description: not found resource
+  /admision/descarga-snp-pregrado:
+    get:
+      tags:
+      - admision
+      description: 'Devuelve un bloque de las fichas activas de SNP de pregrado de todo el periodo y de toda la universidad (sin filtrar por facultad ni programa) con el estado real de su recibo, para armar el archivo de descarga. Las filas que el presupuesto de tiempo de la llamada no alcanza a verificar no se devuelven: Siguiente indica desde dónde pedir el resto.'
+      operationId: AdmisionController.GetDescargaSnpPregrado
+      parameters:
+      - in: query
+        name: periodo
+        description: Id del periodo
+        required: true
+        type: integer
+        format: int64
+      - in: query
+        name: desplazamiento
+        description: Filas que se saltan (por defecto 0)
+        type: integer
+        format: int64
+      - in: query
+        name: limite
+        description: Filas por bloque (por defecto 100, máximo 200)
+        type: integer
+        format: int64
+      responses:
+        "200":
+          description: '{}'
+        "400":
+          description: parámetros inválidos
+        "502":
+          description: un servicio consultado no respondió
   /admision/estado:
     post:
       tags:
@@ -356,6 +386,50 @@ paths:
           description: '{}'
         "404":
           description: not found resource
+  /admision/listado-snp-pregrado:
+    get:
+      tags:
+      - admision
+      description: Lista, paginado, a los aspirantes de pregrado del periodo con ficha activa del examen de Estado (SNP), de cualquier estado de inscripción. Facultad y programa son solo filtros. Devuelve los contadores con y sin ficha y verifica el pago del recibo únicamente de las filas de la página (Pago, Pendiente pago, Vencido, Sin recibo, Recibo no encontrado o Sin verificar; lo que no responde dentro del presupuesto de la página queda Sin verificar).
+      operationId: AdmisionController.GetListadoSnpPregrado
+      parameters:
+      - in: query
+        name: periodo
+        description: Id del periodo
+        required: true
+        type: integer
+        format: int64
+      - in: query
+        name: programa
+        description: Id del programa (tiene prioridad sobre la facultad)
+        type: integer
+        format: int64
+      - in: query
+        name: facultad
+        description: Id de la facultad
+        type: integer
+        format: int64
+      - in: query
+        name: limite
+        description: Filas por página (por defecto 25, máximo 100)
+        type: integer
+        format: int64
+      - in: query
+        name: desplazamiento
+        description: Filas que se saltan
+        type: integer
+        format: int64
+      - in: query
+        name: busqueda
+        description: 'Texto a buscar dentro del periodo (y del filtro): SNP, documento del examen, documento actual o nombre de la persona; con él el listado son solo las coincidencias'
+        type: string
+      responses:
+        "200":
+          description: '{}'
+        "400":
+          description: parámetros inválidos
+        "502":
+          description: un servicio consultado no respondió
   /admision/listadoaspirantegeneral/id_periodo:
     get:
       tags:
