@@ -53,6 +53,7 @@ const (
 	CatProgramaSinConfig      = "programa_sin_configuracion"
 	CatDocumentoAmbiguo       = "documento_ambiguo"
 	CatSinFichaIcfes          = "sin_ficha_icfes"
+	CatPoblacionEspecial      = "poblacion_especial"
 	CatFilaInvalida           = "fila_invalida"
 	CatErrorEscritura         = "error_escritura"
 	nombreColumnaSnp          = "CODREGSNP"
@@ -65,7 +66,7 @@ const (
 
 var categoriasCargueSnp = []string{
 	CatGuardada, CatYaCargada, CatNoEncontrada, CatPendienteSeparacion, CatPrefijoDesconocido,
-	CatConObservaciones, CatConflicto, CatProgramaSinConfig, CatDocumentoAmbiguo, CatSinFichaIcfes,
+	CatConObservaciones, CatConflicto, CatProgramaSinConfig, CatDocumentoAmbiguo, CatSinFichaIcfes, CatPoblacionEspecial,
 	CatFilaInvalida, CatErrorEscritura,
 }
 
@@ -77,15 +78,19 @@ var areasSaber11 = []struct {
 }{{"PLC", 11}, {"PMA", 12}, {"PSC", 13}, {"PCN", 14}, {"PIN", 15}}
 
 const (
-	posSnpDef           = 0
-	posTipoDocDef       = 2
-	posDocumentoDef     = 3
-	posGlobalDef        = 10
-	posObservacDef      = 32
-	posNombreDef        = 1
-	nombreColumnaNombre = "NOMBRE"
-	maxPuntajeArea      = 100.0
-	maxPuntajeGlobal    = 500.0
+	posSnpDef             = 0
+	posTipoDocDef         = 2
+	posDocumentoDef       = 3
+	posGlobalDef          = 10
+	posObservacDef        = 32
+	posNombreDef          = 1
+	nombreColumnaNombre   = "NOMBRE"
+	nombreColumnaPerpglob = "PERPGLOB"
+	nombreColumnaIpem     = "IPEM"
+	posPerpglobDef        = 8
+	posIpemDef            = 26
+	maxPuntajeArea        = 100.0
+	maxPuntajeGlobal      = 500.0
 )
 
 var (
@@ -358,13 +363,14 @@ func trozos(n, tam int) [][2]int {
 type indicesColumnas struct {
 	snp, tipoDoc, documento, global, observ int
 	nombre                                  int // -1 si el archivo no trae la columna
+	perpglob, ipem                          int // -1 si el archivo no trae la columna (sin ellas no se detecta la población especial)
 	areas                                   map[string]int
 	minimo                                  int // columnas que debe tener cada fila
 }
 
 func resolverIndices(encabezado []string, cfg configCargueSnp) (indicesColumnas, error) {
 	idx := indicesColumnas{snp: posSnpDef, tipoDoc: posTipoDocDef, documento: posDocumentoDef, global: posGlobalDef,
-		observ: cfg.PosicionObservaciones, nombre: posNombreDef, areas: map[string]int{}}
+		observ: cfg.PosicionObservaciones, nombre: posNombreDef, perpglob: posPerpglobDef, ipem: posIpemDef, areas: map[string]int{}}
 	for _, a := range areasSaber11 {
 		idx.areas[a.Abreviacion] = a.PosicionDef
 	}
@@ -400,6 +406,13 @@ func resolverIndices(encabezado []string, cfg configCargueSnp) (indicesColumnas,
 		idx.nombre = -1
 		if i, ok := pos[nombreColumnaNombre]; ok {
 			idx.nombre = i
+		}
+		idx.perpglob, idx.ipem = -1, -1
+		if i, ok := pos[nombreColumnaPerpglob]; ok {
+			idx.perpglob = i
+		}
+		if i, ok := pos[nombreColumnaIpem]; ok {
+			idx.ipem = i
 		}
 		for _, a := range areasSaber11 {
 			if idx.areas[a.Abreviacion], err = busca(a.Abreviacion); err != nil {
@@ -449,36 +462,12 @@ func leerPuntaje(texto string, max float64) (*float64, error) {
 	return &v, nil
 }
 
-func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, inicio time.Time) requestresponse.APIResponse {
-	var sol SolicitudCargueSnp
-	if err := json.Unmarshal(data, &sol); err != nil {
-		return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo decodificar el json.")
-	}
-	if sol.PeriodoId <= 0 {
-		return requestresponse.APIResponseDTO(false, 400, nil, "error: falta el periodo.")
-	}
-	if len(sol.Filas) == 0 {
-		return requestresponse.APIResponseDTO(false, 400, nil, "error: el bloque no trae filas.")
-	}
-	if len(sol.Filas) > cfg.MaxFilas {
-		return requestresponse.APIResponseDTO(false, 400, nil,
-			fmt.Sprintf("error: el bloque trae %d filas y el máximo es %d.", len(sol.Filas), cfg.MaxFilas))
-	}
-	idx, err := resolverIndices(sol.Encabezado, cfg)
-	if err != nil {
-		return requestresponse.APIResponseDTO(false, 400, nil, "error: "+err.Error())
-	}
-	limite := inicio.Add(cfg.Presupuesto)
-
-	acc := &acumulador{reporte: ReporteCargueSnp{PeriodoId: sol.PeriodoId, FilasRecibidas: len(sol.Filas),
-		Conteos: map[string]int{}, Detalle: []DetalleFilaCargueSnp{}, SinProcesar: []int{}}}
-	for _, c := range categoriasCargueSnp {
-		acc.reporte.Conteos[c] = 0
-	}
-
-	// 1. Lectura y clasificación previa (sin red): estructura, observaciones, prefijo, formato y valores.
+// clasificarFilasCargue es la lectura y clasificación previa del cargue, sin red: estructura, observaciones, prefijo,
+// formato y valores. Deja en el acumulador lo que no puede seguir y devuelve las filas candidatas a cruzarse con las
+// inscripciones.
+func clasificarFilasCargue(filas []FilaCargueSnp, idx indicesColumnas, cfg configCargueSnp, acc *acumulador) []filaCargue {
 	var candidatas []filaCargue
-	for i, f := range sol.Filas {
+	for i, f := range filas {
 		if esFilaVacia(f.Columnas) || strings.EqualFold(columna(f.Columnas, idx.snp), nombreColumnaSnp) {
 			acc.reporte.Omitidas++
 			continue
@@ -534,10 +523,50 @@ func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, 
 				fila.Puntajes.Areas[a.Abreviacion] = *v
 			}
 		}
-		if valida {
-			candidatas = append(candidatas, fila)
+		if !valida {
+			continue
 		}
+		// Población especial: no presentó inglés (sin PIN ni PERPGLOB) y trae IPEM. No se calcula nota: se reporta aparte
+		// para que no se confunda con una fila mal formada ni se escriba una nota sin el puntaje de inglés.
+		if idx.ipem >= 0 && columna(f.Columnas, idx.ipem) != "" &&
+			columna(f.Columnas, idx.areas["PIN"]) == "" && columna(f.Columnas, idx.perpglob) == "" {
+			acc.fila(fila, CatPoblacionEspecial, "puntaje de inglés vacío, población especial; no se calcula la nota")
+			continue
+		}
+		candidatas = append(candidatas, fila)
 	}
+	return candidatas
+}
+
+func procesarCargueSnp(data []byte, cfg configCargueSnp, cli clientesCargueSnp, inicio time.Time) requestresponse.APIResponse {
+	var sol SolicitudCargueSnp
+	if err := json.Unmarshal(data, &sol); err != nil {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo decodificar el json.")
+	}
+	if sol.PeriodoId <= 0 {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: falta el periodo.")
+	}
+	if len(sol.Filas) == 0 {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: el bloque no trae filas.")
+	}
+	if len(sol.Filas) > cfg.MaxFilas {
+		return requestresponse.APIResponseDTO(false, 400, nil,
+			fmt.Sprintf("error: el bloque trae %d filas y el máximo es %d.", len(sol.Filas), cfg.MaxFilas))
+	}
+	idx, err := resolverIndices(sol.Encabezado, cfg)
+	if err != nil {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: "+err.Error())
+	}
+	limite := inicio.Add(cfg.Presupuesto)
+
+	acc := &acumulador{reporte: ReporteCargueSnp{PeriodoId: sol.PeriodoId, FilasRecibidas: len(sol.Filas),
+		Conteos: map[string]int{}, Detalle: []DetalleFilaCargueSnp{}, SinProcesar: []int{}}}
+	for _, c := range categoriasCargueSnp {
+		acc.reporte.Conteos[c] = 0
+	}
+
+	// 1. Lectura y clasificación previa (sin red): estructura, observaciones, prefijo, formato y valores.
+	candidatas := clasificarFilasCargue(sol.Filas, idx, cfg, acc)
 
 	// 2. Repetidas dentro del bloque. El front agrupa por documento antes de partir en bloques, así que todas las
 	// copias de un documento llegan juntas.
