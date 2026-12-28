@@ -144,6 +144,7 @@ func ListarDataInscripcionEvaluacion(dataOrganizada []map[string]interface{}, re
 		file.SetCellValue("Hoja1", "C"+strconv.Itoa(indx), data["Documento"])
 		file.SetCellValue("Hoja1", "D"+strconv.Itoa(indx), data["Nombre"])
 		file.SetCellValue("Hoja1", "E"+strconv.Itoa(indx), data["TipoInscripcionId"])
+		index++
 		for _, dataEvaluacion := range data["DetalleEvaluacion"].([]map[string]interface{}) {
 			for _, area := range dataEvaluacion["DetalleCalificacion"].(map[string]interface{}) {
 				if areaMap, ok := area.([]interface{}); ok {
@@ -176,7 +177,6 @@ func ListarDataInscripcionEvaluacion(dataOrganizada []map[string]interface{}, re
 						}
 
 					}
-					index++
 					if err := file.SaveAs("static/templates/ListadoInscripcionEvaluacionDiligenciado.xlsx"); err != nil {
 						return map[string]interface{}{
 							"Error": err.Error(),
@@ -309,16 +309,15 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 		}
 
 		//Consulta detalle evaluacion
-		errEvaluacion := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=InscripcionId:"+idInscripcion, &detalleEvaluacion)
+		errEvaluacion := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=Activo:true,InscripcionId:"+idInscripcion+"&sortby=Id&order=asc&limit=0", &detalleEvaluacion)
 		if errEvaluacion != nil {
 			return requestresponse.APIResponseDTO(false, 500, nil, "Error al consultar la evaluacion en EvaluacionInscripcionService: "+errEvaluacion.Error())
 		}
 
-		for _, detalle := range detalleEvaluacion.([]interface{}) {
+		detalleEvaluacionOrganizada = nil
+		for _, detalle := range detallesVigentes(comoDetalles(detalleEvaluacion)) {
 
 			var detalleEvalaucionJson map[string]interface{}
-			detalleEvaluacionOrganizada = nil
-			detalle := detalle.(map[string]interface{})
 
 			DetalleCalificacionstr := detalle["DetalleCalificacion"].(string)
 
@@ -399,7 +398,8 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 			return requestresponse.APIResponseDTO(false, 500, "Error en consultar Inscripciones Pregrados: "+errInscripcionPregrado.Error())
 		}
 
-		errDataSNP := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=InscripcionId:"+idInscripcionString, &ICFES)
+		ICFES = nil // decodificar sobre la lista anterior puede conservar los datos de otra persona
+		errDataSNP := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=Activo:true,InscripcionId:"+idInscripcionString+"&sortby=Id&order=desc&limit=0", &ICFES)
 		if errDataSNP != nil {
 			return requestresponse.APIResponseDTO(false, 500, "Error en consultar DetalleEvaluaciones: "+errDataSNP.Error())
 		}
@@ -408,33 +408,33 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 			if terceroMap, ok := tercero[0].(map[string]interface{}); ok {
 				if documentoMap, ok := dataDocumento[0].(map[string]interface{}); ok {
 					if inscripcionesPregradoMap, ok := inscripcionesPregrado[0].(map[string]interface{}); ok {
-						for consultaICFESFor := range ICFES {
-							if consultaICFESMap, ok := ICFES[consultaICFESFor].(map[string]interface{}); ok {
-								if consultaICFESMap["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Nombre"] == "ICFES" {
-									detalleCalificacionString := consultaICFESMap["DetalleCalificacion"].(string)
-									var detalleCalificacionObj map[string]interface{}
+						// la lista viene de mayor a menor Id: basta la primera del ICFES para no repetir a la persona
+						for _, consultaICFESMap := range detallesVigentes(comoDetalles(ICFES)) {
+							if consultaICFESMap["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Nombre"] == "ICFES" {
+								detalleCalificacionString := consultaICFESMap["DetalleCalificacion"].(string)
+								var detalleCalificacionObj map[string]interface{}
 
-									// Convertir el string JSON a []byte y luego deserializarlo
-									err := json.Unmarshal([]byte(detalleCalificacionString), &detalleCalificacionObj)
-									if err != nil {
-										log.Fatalf("Error al deserializar DetalleCalificacion: %v", err)
-									}
-
-									globalValue := detalleCalificacionObj["GLOBAL"]
-
-									persona := map[string]interface{}{
-										"Credencial":  " ",
-										"Nombre":      fmt.Sprintf("%s %s", terceroMap["PrimerNombre"], terceroMap["SegundoNombre"]),
-										"Apellido":    fmt.Sprintf("%s %s", terceroMap["PrimerApellido"], terceroMap["SegundoApellido"]),
-										"Documento":   documentoMap["Numero"],
-										"SNP":         inscripcionesPregradoMap["CodigoIcfes"],
-										"ICFES":       globalValue,
-										"Ponderado":   aspiranteMap["NotaFinal"],
-										"Inscripcion": aspiranteMap["TipoInscripcionId"].(map[string]interface{})["Nombre"],
-										"Estado":      aspiranteMap["EstadoInscripcionId"].(map[string]interface{})["Nombre"],
-									}
-									personas = append(personas, persona)
+								// Convertir el string JSON a []byte y luego deserializarlo
+								err := json.Unmarshal([]byte(detalleCalificacionString), &detalleCalificacionObj)
+								if err != nil {
+									log.Fatalf("Error al deserializar DetalleCalificacion: %v", err)
 								}
+
+								globalValue := detalleCalificacionObj["GLOBAL"]
+
+								persona := map[string]interface{}{
+									"Credencial":  " ",
+									"Nombre":      fmt.Sprintf("%s %s", terceroMap["PrimerNombre"], terceroMap["SegundoNombre"]),
+									"Apellido":    fmt.Sprintf("%s %s", terceroMap["PrimerApellido"], terceroMap["SegundoApellido"]),
+									"Documento":   documentoMap["Numero"],
+									"SNP":         inscripcionesPregradoMap["CodigoIcfes"],
+									"ICFES":       globalValue,
+									"Ponderado":   aspiranteMap["NotaFinal"],
+									"Inscripcion": aspiranteMap["TipoInscripcionId"].(map[string]interface{})["Nombre"],
+									"Estado":      aspiranteMap["EstadoInscripcionId"].(map[string]interface{})["Nombre"],
+								}
+								personas = append(personas, persona)
+								break
 							}
 						}
 
