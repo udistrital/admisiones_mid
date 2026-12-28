@@ -363,13 +363,15 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 		log.Fatalf("Error al convertir id_Estado_Formacion a float64: %v", err)
 	}
 
-	errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=ProgramaAcademicoId:"+id_Curricular+"&PeriodoId:"+id_Periodo, &inscripciones)
+	errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=Activo:true,ProgramaAcademicoId:"+id_Curricular+",PeriodoId:"+id_Periodo+"&sortby=Id&order=asc&limit=0", &inscripciones)
 	if errInscripcion != nil {
 		return requestresponse.APIResponseDTO(false, 500, "Error en consultar Inscripciones: "+errInscripcion.Error())
 	}
 
 	for _, inscripcion := range inscripciones {
-		if inscripcion.(map[string]interface{})["EstadoInscripcionId"].(map[string]interface{})["Id"].(float64) == id_Estado_FormacionFloat {
+		// sin resultados el CRUD devuelve [{}]: el estado no viene
+		estado, ok := inscripcion.(map[string]interface{})["EstadoInscripcionId"].(map[string]interface{})
+		if ok && estado["Id"] == id_Estado_FormacionFloat {
 			aspirantes = append(aspirantes, inscripcion)
 		}
 
