@@ -2274,6 +2274,16 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo decodificar el porcentaje específico.")
 	}
 
+	// sin porcentajes en los subcriterios la nota saldría en 0: se rechaza
+	var subcriterios []map[string]interface{}
+	errSubcriterios := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"requisito?limit=0&query=RequisitoPadreId:"+fmt.Sprintf("%v", requisito["Id"]), &subcriterios)
+	if errSubcriterios != nil {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo obtener los subcriterios del criterio.")
+	}
+	if faltanPorcentajesSubcriterios(subcriterios, porcentajeEspecificoJSON) {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: falta configurar los porcentajes de los subcriterios de este criterio.")
+	}
+
 	// Una sola consulta por lote: inscripciones activas de las personas del lote en el programa y periodo.
 	var personasLote []string
 	for _, aspiranteLote := range AspirantesData {
