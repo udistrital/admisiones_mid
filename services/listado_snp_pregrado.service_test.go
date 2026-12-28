@@ -592,3 +592,40 @@ func TestFechaLimiteDelJbpm(t *testing.T) {
 		t.Fatal("sin fecha debe ser vacío")
 	}
 }
+
+func TestClasificarReciboConVariasFilas(t *testing.T) {
+	fila := func(pago, fecha string) interface{} {
+		return map[string]interface{}{"estado": "A", "pago": pago, "fecha_extraordinario": fecha}
+	}
+	cuerpo := func(filas ...interface{}) interface{} {
+		return map[string]interface{}{"reciboCollection": map[string]interface{}{"recibo": filas}}
+	}
+	vencida, vigente := "2001-01-01T00:00:00.000-05:00", "2999-01-01T00:00:00.000-05:00"
+	casos := []struct {
+		nombre string
+		cuerpo interface{}
+		espera string
+	}{
+		{"dos pagos del mismo recibo", cuerpo(fila("S", vencida), fila("S", vencida)), ReciboPago},
+		{"dos vencidas", cuerpo(fila("N", vencida), fila("N", vencida)), ReciboVencido},
+		{"pagada y sin pagar", cuerpo(fila("S", vencida), fila("N", vencida)), reciboConEstadosDistintos},
+		{"sin pagar y pagada", cuerpo(fila("N", vigente), fila("S", vencida)), reciboConEstadosDistintos},
+		{"pendiente y vencida", cuerpo(fila("N", vigente), fila("N", vencida)), reciboConEstadosDistintos},
+	}
+	for _, c := range casos {
+		if got := clasificarReciboJbpm(c.cuerpo); got != c.espera {
+			t.Errorf("%s: %q, se esperaba %q", c.nombre, got, c.espera)
+		}
+	}
+}
+
+func TestFilaConVariosRecibosSaleSinVerificarConMotivo(t *testing.T) {
+	filas := armarFilasListado([]fichaListado{{Recibo: "1/2024"}, {Recibo: "2/2024"}}, 0, map[int]personaListado{},
+		map[string]string{"1/2024": reciboConEstadosDistintos, "2/2024": ReciboPago})
+	if filas[0].EstadoRecibo != ReciboSinVerificar || filas[0].MotivoRecibo != MotivoVariosRecibos {
+		t.Errorf("fila con varios recibos: %q / %q", filas[0].EstadoRecibo, filas[0].MotivoRecibo)
+	}
+	if filas[1].EstadoRecibo != ReciboPago || filas[1].MotivoRecibo != "" {
+		t.Errorf("fila pagada: %q / %q", filas[1].EstadoRecibo, filas[1].MotivoRecibo)
+	}
+}
