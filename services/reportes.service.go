@@ -358,13 +358,22 @@ func puntajeGlobal(detalle map[string]interface{}) interface{} {
 	return detalle["GLOBAL"]
 }
 
+// primerRegistro devuelve el primer elemento de una respuesta del CRUD. Sin lista devuelve un registro vacío, para que
+// la persona salga igual en el listado.
+func primerRegistro(lista []interface{}) (map[string]interface{}, bool) {
+	if len(lista) == 0 {
+		return map[string]interface{}{}, true
+	}
+	registro, ok := lista[0].(map[string]interface{})
+	return registro, ok
+}
+
 func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, id_Curricular string) (APIResponseDTO requestresponse.APIResponse) {
 
 	var inscripciones []interface{}
 	var aspirantes []interface{}
 	var personas []map[string]interface{}
 	var ICFES []interface{}
-	var inscripcionesPregrado []interface{}
 
 	// Convertir id_Estado_Formacion a float64
 	id_Estado_FormacionFloat, err := strconv.ParseFloat(id_Estado_Fomracion, 64)
@@ -389,6 +398,7 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 	for _, aspirante := range aspirantes {
 		var tercero []interface{}
 		var dataDocumento []interface{}
+		var inscripcionesPregrado []interface{}
 		idInscripcion := aspirante.(map[string]interface{})["Id"].(float64)
 		personaId := aspirante.(map[string]interface{})["PersonaId"].(float64)
 		idInscripcionString := strconv.Itoa(int(idInscripcion))
@@ -418,36 +428,37 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 		if aspiranteMap, ok := aspirante.(map[string]interface{}); ok {
 			if terceroMap, ok := tercero[0].(map[string]interface{}); ok {
 				if documentoMap, ok := dataDocumento[0].(map[string]interface{}); ok {
-					if inscripcionesPregradoMap, ok := inscripcionesPregrado[0].(map[string]interface{}); ok {
-						// la lista viene de mayor a menor Id: basta la primera del ICFES para no repetir a la persona
+					if inscripcionesPregradoMap, ok := primerRegistro(inscripcionesPregrado); ok {
+						// entran todos los admitidos: sin evaluación del ICFES la columna queda vacía. La lista viene de
+						// mayor a menor Id, así que vale la primera del ICFES
+						var globalValue interface{}
 						for _, consultaICFESMap := range detallesVigentes(comoDetalles(ICFES)) {
 							if consultaICFESMap["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Nombre"] == "ICFES" {
-								detalleCalificacionString := consultaICFESMap["DetalleCalificacion"].(string)
 								var detalleCalificacionObj map[string]interface{}
 
 								// Convertir el string JSON a []byte y luego deserializarlo
-								err := json.Unmarshal([]byte(detalleCalificacionString), &detalleCalificacionObj)
+								err := json.Unmarshal([]byte(consultaICFESMap["DetalleCalificacion"].(string)), &detalleCalificacionObj)
 								if err != nil {
 									log.Fatalf("Error al deserializar DetalleCalificacion: %v", err)
 								}
 
-								globalValue := puntajeGlobal(detalleCalificacionObj)
-
-								persona := map[string]interface{}{
-									"Credencial":  " ",
-									"Nombre":      fmt.Sprintf("%s %s", terceroMap["PrimerNombre"], terceroMap["SegundoNombre"]),
-									"Apellido":    fmt.Sprintf("%s %s", terceroMap["PrimerApellido"], terceroMap["SegundoApellido"]),
-									"Documento":   documentoMap["Numero"],
-									"SNP":         inscripcionesPregradoMap["CodigoIcfes"],
-									"ICFES":       globalValue,
-									"Ponderado":   aspiranteMap["NotaFinal"],
-									"Inscripcion": aspiranteMap["TipoInscripcionId"].(map[string]interface{})["Nombre"],
-									"Estado":      aspiranteMap["EstadoInscripcionId"].(map[string]interface{})["Nombre"],
-								}
-								personas = append(personas, persona)
+								globalValue = puntajeGlobal(detalleCalificacionObj)
 								break
 							}
 						}
+
+						persona := map[string]interface{}{
+							"Credencial":  " ",
+							"Nombre":      fmt.Sprintf("%s %s", terceroMap["PrimerNombre"], terceroMap["SegundoNombre"]),
+							"Apellido":    fmt.Sprintf("%s %s", terceroMap["PrimerApellido"], terceroMap["SegundoApellido"]),
+							"Documento":   documentoMap["Numero"],
+							"SNP":         inscripcionesPregradoMap["CodigoIcfes"],
+							"ICFES":       globalValue,
+							"Ponderado":   aspiranteMap["NotaFinal"],
+							"Inscripcion": aspiranteMap["TipoInscripcionId"].(map[string]interface{})["Nombre"],
+							"Estado":      aspiranteMap["EstadoInscripcionId"].(map[string]interface{})["Nombre"],
+						}
+						personas = append(personas, persona)
 
 					}
 
