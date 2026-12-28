@@ -244,7 +244,7 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 		return requestresponse.APIResponseDTO(false, 500, nil, "Error al consultar el proyecto academico en ProyectoAcademicoService: "+errProyecto.Error())
 	}
 
-	errRequisitos := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"/requisito_programa_academico?query=PeriodoId:"+strconv.FormatInt(idPeriodo, 10)+",ProgramaAcademicoId:"+strconv.FormatInt(idProyecto, 10)+"&limit=0", &requisitos)
+	errRequisitos := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"/requisito_programa_academico?query=Activo:true,PeriodoId:"+strconv.FormatInt(idPeriodo, 10)+",ProgramaAcademicoId:"+strconv.FormatInt(idProyecto, 10)+"&limit=0", &requisitos)
 	if errRequisitos != nil {
 		return requestresponse.APIResponseDTO(false, 500, nil, "Error al consultar los requisitos en EvaluacionInscripcionService: "+errRequisitos.Error())
 	}
@@ -276,6 +276,11 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 			"PeriodoId":            periodo,
 		})
 
+	}
+
+	// sin criterios activos no hay columnas que armar
+	if len(requisitosOrganizada) == 0 {
+		return requestresponse.APIResponseDTO(false, 404, nil, "No hay criterios activos para el periodo y programa proporcionados")
 	}
 
 	//Consulta Inscripciones correspondientes al periodo y proyecto
@@ -315,7 +320,7 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 		}
 
 		detalleEvaluacionOrganizada = nil
-		for _, detalle := range detallesVigentes(comoDetalles(detalleEvaluacion)) {
+		for _, detalle := range detallesDeRequisitosActivos(detallesVigentes(comoDetalles(detalleEvaluacion)), comoDetalles(requisitos)) {
 
 			var detalleEvalaucionJson map[string]interface{}
 
