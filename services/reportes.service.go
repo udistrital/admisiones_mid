@@ -349,6 +349,15 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 
 }
 
+// puntajeGlobal devuelve el puntaje global del detalle del ICFES, que según quién lo guardó está como "global" o
+// "GLOBAL", en número o en texto.
+func puntajeGlobal(detalle map[string]interface{}) interface{} {
+	if valor, ok := detalle["global"]; ok && valor != nil {
+		return valor
+	}
+	return detalle["GLOBAL"]
+}
+
 func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, id_Curricular string) (APIResponseDTO requestresponse.APIResponse) {
 
 	var inscripciones []interface{}
@@ -422,7 +431,7 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 									log.Fatalf("Error al deserializar DetalleCalificacion: %v", err)
 								}
 
-								globalValue := detalleCalificacionObj["GLOBAL"]
+								globalValue := puntajeGlobal(detalleCalificacionObj)
 
 								persona := map[string]interface{}{
 									"Credencial":  " ",
