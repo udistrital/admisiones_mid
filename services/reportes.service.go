@@ -456,6 +456,11 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 		}
 	}
 
+	// sin admitidos no hay nada que imprimir: se responde una lista vacía
+	if len(personas) == 0 {
+		return requestresponse.APIResponseDTO(true, 200, []interface{}{})
+	}
+
 	//Esto se pasara a otra funcion
 
 	file, err := excelize.OpenFile("static/templates/ListadoAdmitidos.xlsx")
