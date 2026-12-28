@@ -341,7 +341,7 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 
 	}
 
-	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx-1))
+	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx))
 	if errDimesion != nil {
 		return helpers.ErrEmiter(errDimesion)
 	}
@@ -349,6 +349,11 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 	if err := file.SaveAs("static/templates/ListadoAdmitidosDiligenciado.xlsx"); err != nil {
 		log.Fatal(err)
 		return errEmiter(err)
+	}
+
+	anchoPagina, err := prepararListadoParaPdf(file, "Hoja1", indx)
+	if err != nil {
+		return helpers.ErrEmiter(err)
 	}
 
 	//Conversión a pdf
@@ -367,7 +372,7 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 		CustomSize: xlsx2pdf.PageFormat{
 			Orientation: "L",
 			Wd:          215.9,
-			Ht:          1778,
+			Ht:          anchoPagina,
 		},
 	}
 
