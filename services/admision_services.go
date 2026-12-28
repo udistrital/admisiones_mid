@@ -2259,6 +2259,10 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		return requestresponse.APIResponseDTO(false, 404, nil, "error: no se encontró el requisito del programa académico.")
 	}
 
+	if requisitoProgramaAcademico[0]["Activo"] != true {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: el criterio está desactivado para este programa y periodo.")
+	}
+
 	// Se obtiene el porcentaje general y especifico del requisito
 	var porcentajeEspecificoJSON map[string]interface{}
 	porcentajeGeneral := requisitoProgramaAcademico[0]["PorcentajeGeneral"]
