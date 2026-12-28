@@ -557,7 +557,7 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 		fmt.Println(err)
 	}
 
-	indx := 0
+	indx := 7 // sin personas quedan solo los encabezados
 
 	if id_Estado_Formacion == "11" {
 		file.SetCellValue("Hoja1", "B"+strconv.Itoa(6), "Listado de oficializados")
@@ -591,7 +591,7 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 
 	}
 
-	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx-1))
+	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx))
 	if errDimesion != nil {
 		return helpers.ErrEmiter(errDimesion)
 	}
@@ -599,6 +599,11 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 	if err := file.SaveAs("static/templates/ListadoOficializadosOficializadosDiligenciado.xlsx"); err != nil {
 		log.Fatal(err)
 		return errEmiter(err)
+	}
+
+	anchoPagina, err := prepararListadoParaPdf(file, "Hoja1", indx)
+	if err != nil {
+		return helpers.ErrEmiter(err)
 	}
 
 	//Conversión a pdf
@@ -617,7 +622,7 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 		CustomSize: xlsx2pdf.PageFormat{
 			Orientation: "L",
 			Wd:          215.9,
-			Ht:          1778,
+			Ht:          anchoPagina,
 		},
 	}
 

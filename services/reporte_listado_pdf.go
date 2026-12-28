@@ -10,7 +10,7 @@ import (
 // mmPorCaracter es el factor de ancho (WFx) con el que se convierte el listado a PDF.
 const mmPorCaracter = 2.02
 
-// prepararListadoParaPdf deja la hoja del listado de admitidos como la entiende el conversor a PDF: los encabezados con
+// prepararListadoParaPdf deja la hoja de un listado (admitidos u oficializados) como la entiende el conversor a PDF: los encabezados con
 // colores RGB (los colores de tema de la plantilla salen negro sobre negro) y las columnas anchas según su contenido.
 // Devuelve el ancho de página, en milímetros, que necesita la tabla.
 func prepararListadoParaPdf(file *excelize.File, hoja string, ultimaFila int) (float64, error) {
