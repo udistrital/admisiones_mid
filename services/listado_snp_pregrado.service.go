@@ -38,6 +38,13 @@ const (
 	ReciboSinVerificar = "Sin verificar"        // el JBPM no respondió bien o a tiempo: no se sabe si pagó
 )
 
+// reciboConEstadosDistintos es el valor interno (y el que se guarda en la caché) de un número para el que el JBPM
+// devolvió varios recibos que no dicen lo mismo. Hacia afuera sale como "Sin verificar" con su motivo.
+const (
+	reciboConEstadosDistintos = "Varios recibos"
+	MotivoVariosRecibos       = "el JBPM devolvió varios recibos con ese número y estados distintos"
+)
+
 // ---------------------------------------------------------------------------------------------------------------
 // Configuración
 
@@ -92,7 +99,8 @@ type FilaListadoSnp struct {
 	NotaFinal       interface{} `json:"NotaFinal"`
 	Recibo          string      `json:"Recibo"`
 	EstadoRecibo    string      `json:"EstadoRecibo"`
-	FechaLimite     string      `json:"FechaLimite,omitempty"` // AAAA-MM-DD; solo en recibos pendientes o vencidos que el JBPM conoce
+	MotivoRecibo    string      `json:"MotivoRecibo,omitempty"` // por qué quedó "Sin verificar", cuando no es un fallo del JBPM
+	FechaLimite     string      `json:"FechaLimite,omitempty"`  // AAAA-MM-DD; solo en recibos pendientes o vencidos que el JBPM conoce
 }
 
 // ListadoSnpPregrado es la respuesta del endpoint.
@@ -353,12 +361,16 @@ func armarFilasListado(fichas []fichaListado, desplazamiento int, personas map[i
 		if !ok {
 			estado = ReciboSinVerificar
 		}
+		motivo := ""
+		if estado == reciboConEstadosDistintos {
+			estado, motivo = ReciboSinVerificar, MotivoVariosRecibos
+		}
 		filas = append(filas, FilaListadoSnp{
 			Orden: desplazamiento + i + 1, FichaId: f.FichaId, InscripcionId: f.InscripcionId, PersonaId: f.PersonaId,
 			ProgramaId: f.ProgramaId, Credencial: f.Credencial, Snp: f.Snp, DocumentoExamen: f.DocumentoExamen,
 			Documento: strings.Join(p.Documentos, " / "), Nombre: p.Nombre, Correo: p.Correo, Telefono: p.Telefono,
 			TipoInscripcion: f.Tipo, Estado: f.Estado, EstadoCodigo: f.EstadoCodigo, NotaFinal: f.NotaFinal,
-			Recibo: f.Recibo, EstadoRecibo: estado,
+			Recibo: f.Recibo, EstadoRecibo: estado, MotivoRecibo: motivo,
 		})
 		if estado == ReciboPendiente || estado == ReciboVencido {
 			filas[len(filas)-1].FechaLimite = fechaLimiteConocida(f.Recibo)
@@ -535,7 +547,9 @@ func consultarReciboJbpm(ctx context.Context, cliente *http.Client, base, recibo
 }
 
 // clasificarReciboJbpm interpreta la respuesta de consulta_recibo. Una colección vacía significa que el JBPM no
-// conoce el recibo ("Recibo no encontrado"); una forma que no se reconoce o una fecha ilegible deja el recibo sin verificar.
+// conoce el recibo ("Recibo no encontrado"); una forma que no se reconoce o una fecha ilegible deja el recibo sin
+// verificar. El JBPM puede devolver varias filas para un número (una por pago, o recibos de personas distintas): si
+// todas dicen lo mismo ese es el estado; si no, no se sabe cuál es el del aspirante.
 func clasificarReciboJbpm(cuerpo interface{}) string {
 	raiz, ok := cuerpo.(map[string]interface{})
 	if !ok {
@@ -545,20 +559,35 @@ func clasificarReciboJbpm(cuerpo interface{}) string {
 	if !ok {
 		return ReciboSinVerificar
 	}
-	var recibo map[string]interface{}
+	var filas []interface{}
 	switch v := coleccion["recibo"].(type) {
 	case []interface{}:
-		if len(v) > 0 {
-			recibo, _ = v[0].(map[string]interface{})
-		}
+		filas = v
 	case map[string]interface{}:
-		recibo = v
+		filas = []interface{}{v}
 	case nil:
 		return ReciboNoEncontrado
 	}
-	if recibo == nil {
+	if len(filas) == 0 {
 		return ReciboNoEncontrado
 	}
+	estado := ""
+	for i, f := range filas {
+		recibo, _ := f.(map[string]interface{})
+		actual := ReciboNoEncontrado
+		if recibo != nil {
+			actual = clasificarFilaRecibo(recibo)
+		}
+		if i > 0 && actual != estado {
+			return reciboConEstadosDistintos
+		}
+		estado = actual
+	}
+	return estado
+}
+
+// clasificarFilaRecibo da el estado de una de las filas de la respuesta.
+func clasificarFilaRecibo(recibo map[string]interface{}) string {
 	if fmt.Sprint(recibo["estado"]) == "A" && fmt.Sprint(recibo["pago"]) == "S" {
 		return ReciboPago
 	}
