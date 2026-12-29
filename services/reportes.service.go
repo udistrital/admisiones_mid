@@ -29,179 +29,6 @@ func safeFirstChar(s string) string {
 	return ""
 }
 
-func ListarDataInscripcionEvaluacion(dataOrganizada []map[string]interface{}, requisitosOrganizada []map[string]interface{}) map[string]interface{} {
-
-	indx := 7
-	index := 1
-	colIndex := 0 // Inicializa el índice de columna
-	CantidadColumnas := 0
-
-	file, err := excelize.OpenFile("static/templates/ListadoInscripcionEvaluacion.xlsx")
-	if err != nil {
-		log.Fatal(err)
-		return map[string]interface{}{
-			"Error": err.Error(),
-		}
-	}
-
-	style := &excelize.Style{
-		Border: []excelize.Border{
-			{
-				Type:  "left",
-				Color: "#000000",
-				Style: 1,
-			},
-			{
-				Type:  "right",
-				Color: "#000000",
-				Style: 1,
-			},
-			{
-				Type:  "top",
-				Color: "#000000",
-				Style: 1,
-			},
-			{
-				Type:  "bottom",
-				Color: "#000000",
-				Style: 1,
-			},
-		},
-	}
-
-	styleColumn := &excelize.Style{
-		Border: []excelize.Border{
-			{
-				Type:  "left",
-				Color: "#000000",
-				Style: 1,
-			},
-			{
-				Type:  "right",
-				Color: "#000000",
-				Style: 1,
-			},
-			{
-				Type:  "top",
-				Color: "#000000",
-				Style: 1,
-			},
-			{
-				Type:  "bottom",
-				Color: "#000000",
-				Style: 1,
-			},
-		},
-		Fill: excelize.Fill{
-			Type:    "pattern",
-			Color:   []string{"#A9A9A9"}, // Gris claro, fondo 2, oscuro 25%
-			Pattern: 1,
-		},
-	}
-
-	styleID, err := file.NewStyle(style)
-	if err != nil {
-		return map[string]interface{}{
-			"Error": err.Error(),
-		}
-	}
-
-	styleCalumnID, err := file.NewStyle(styleColumn)
-	if err != nil {
-		return map[string]interface{}{
-			"Error": err.Error(),
-		}
-	}
-
-	file.SetCellValue("Hoja1", "B"+strconv.Itoa(1), " UNIVERSIDAD DISTRITAL FRANCISCO JOSÉ DE CALDAS REPORTE CODIFICACIÓN LISTADO  INSCRIPCION EVALUACIÓN "+requisitosOrganizada[0]["ProyectoAcademico"].(string)+" "+requisitosOrganizada[0]["PeriodoId"].(string))
-
-	for _, requisito := range requisitosOrganizada {
-		if porcentajeEspecifico, ok := requisito["PorcentajeEspecifico"].(map[string]interface{}); ok {
-			for _, area := range porcentajeEspecifico {
-				if areaMap, ok := area.([]interface{}); ok {
-					for _, requisitoArea := range areaMap {
-
-						colLetter := string(rune('F' + colIndex)) // Convierte el índice de columna a letra
-						if requisitoAreaMap, ok := requisitoArea.(map[string]interface{}); ok {
-							cell := colLetter + strconv.Itoa(indx)
-							file.SetCellValue("Hoja1", cell, fmt.Sprintf("%v", requisitoAreaMap["Nombre"]))
-							CantidadColumnas = colIndex
-							colIndex++ // Incrementa el índice de columna
-
-						}
-
-					}
-				}
-			}
-		}
-	}
-
-	for _, data := range dataOrganizada {
-		indx++
-
-		file.SetCellValue("Hoja1", "A"+strconv.Itoa(indx), index)
-		file.SetCellValue("Hoja1", "B"+strconv.Itoa(indx), data["TipoDocumento"])
-		file.SetCellValue("Hoja1", "C"+strconv.Itoa(indx), data["Documento"])
-		file.SetCellValue("Hoja1", "D"+strconv.Itoa(indx), data["Nombre"])
-		file.SetCellValue("Hoja1", "E"+strconv.Itoa(indx), data["TipoInscripcionId"])
-		for _, dataEvaluacion := range data["DetalleEvaluacion"].([]map[string]interface{}) {
-			for _, area := range dataEvaluacion["DetalleCalificacion"].(map[string]interface{}) {
-				if areaMap, ok := area.([]interface{}); ok {
-					for _, requisitoArea := range areaMap {
-						if requisitoAreaMap, ok := requisitoArea.(map[string]interface{}); ok {
-							for columna := 0; columna <= CantidadColumnas; columna++ {
-								colLetter := string(rune('F' + columna)) // Convierte el índice de columna a letra
-								value, err := file.GetCellValue("Hoja1", colLetter+strconv.Itoa(7))
-								if err != nil {
-									log.Fatal(err)
-								}
-								for key := range requisitoAreaMap {
-									if value == key {
-										cell := colLetter + strconv.Itoa(indx)
-										file.SetCellValue("Hoja1", cell, requisitoAreaMap[key])
-
-									}
-								}
-
-							}
-
-							//Estilos aplicandose
-							file.MergeCell("Hoja1", "B"+strconv.Itoa(1), fmt.Sprint('F'+CantidadColumnas)+strconv.Itoa(5))
-							file.MergeCell("Hoja1", "A"+strconv.Itoa(6), fmt.Sprint('F'+CantidadColumnas)+strconv.Itoa(6))
-							file.SetCellStyle("Hoja1", "A"+strconv.Itoa(6), fmt.Sprint('F'+CantidadColumnas)+strconv.Itoa(6), styleCalumnID) // Combina las celdas
-							file.SetCellStyle("Hoja1", "F"+strconv.Itoa(7), fmt.Sprint('F'+CantidadColumnas)+strconv.Itoa(7), styleCalumnID) // Aplica el estilo
-							file.SetCellStyle("Hoja1", "A"+strconv.Itoa(indx), "E"+strconv.Itoa(indx), styleID)                              // Aplica el estilo
-							file.SetCellStyle("Hoja1", "F"+strconv.Itoa(indx), fmt.Sprint('F'+CantidadColumnas)+strconv.Itoa(indx), styleID) // Aplica el estilo
-
-						}
-
-					}
-					index++
-					if err := file.SaveAs("static/templates/ListadoInscripcionEvaluacionDiligenciado.xlsx"); err != nil {
-						return map[string]interface{}{
-							"Error": err.Error(),
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// Guarda el archivo en un buffer
-	var buffer bytes.Buffer
-	if err := file.Write(&buffer); err != nil {
-		log.Fatal(err)
-	}
-
-	// Codifica el contenido del buffer en Base64
-	base64Str := base64.StdEncoding.EncodeToString(buffer.Bytes())
-	// fmt.Println(base64Str)
-
-	return map[string]interface{}{
-		"Excel": base64Str,
-	}
-}
-
 func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIResponseDTO requestresponse.APIResponse) {
 
 	var ProyectoAcademico map[string]interface{}
@@ -212,19 +39,11 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 
 	var requisitos []interface{}
 
-	var requisitosOrganizada []map[string]interface{}
-
 	var inscripciones []interface{}
 
-	var dataOrganizada []map[string]interface{}
-
-	var respuesta []map[string]interface{}
-
-	var documento map[string]interface{}
+	var filas []filaReporte
 
 	var inscripcion []interface{}
-
-	var detalleEvaluacionOrganizada []map[string]interface{}
 
 	//Consulta Periodo
 	errPeriodo := request.GetJson(beego.AppConfig.String("ParametrosService")+"periodo?query=Id:"+strconv.FormatInt(idPeriodo, 10), &Periodo)
@@ -244,38 +63,27 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 		return requestresponse.APIResponseDTO(false, 500, nil, "Error al consultar el proyecto academico en ProyectoAcademicoService: "+errProyecto.Error())
 	}
 
-	errRequisitos := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"/requisito_programa_academico?query=PeriodoId:"+strconv.FormatInt(idPeriodo, 10)+",ProgramaAcademicoId:"+strconv.FormatInt(idProyecto, 10)+"&limit=0", &requisitos)
+	errRequisitos := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"/requisito_programa_academico?query=Activo:true,PeriodoId:"+strconv.FormatInt(idPeriodo, 10)+",ProgramaAcademicoId:"+strconv.FormatInt(idProyecto, 10)+"&sortby=Id&order=asc&limit=0", &requisitos)
 	if errRequisitos != nil {
 		return requestresponse.APIResponseDTO(false, 500, nil, "Error al consultar los requisitos en EvaluacionInscripcionService: "+errRequisitos.Error())
 	}
 
-	//Organizar Requisitos
-	for _, requisito := range requisitos {
-		requisitoMap, ok := requisito.(map[string]interface{})
-		if !ok {
-			fmt.Println("Error: requisito is not a map")
+	//Organizar Requisitos: un bloque de columnas por criterio activo, con sus áreas si las tiene
+	var criterios []criterioReporte
+	for _, requisito := range comoDetalles(requisitos) {
+		if _, ok := requisito["RequisitoId"].(map[string]interface{}); !ok {
+			continue // sin resultados el CRUD devuelve [{}]
 		}
-
-		var PorcentajeEspecifico map[string]interface{}
-
-		porcentajeGeneralStr, ok := requisitoMap["PorcentajeEspecifico"].(string)
-		if !ok {
-			fmt.Println("Error: PorcentajeGeneral is not a string")
+		criterio, err := armarCriterioReporte(requisito)
+		if err != nil {
+			return requestresponse.APIResponseDTO(false, 500, nil, "Error al consultar los subcriterios en EvaluacionInscripcionService: "+err.Error())
 		}
+		criterios = append(criterios, criterio)
+	}
 
-		if err := json.Unmarshal([]byte(porcentajeGeneralStr), &PorcentajeEspecifico); err != nil {
-			fmt.Println("Error deserializando PorcentajeEspecifico:", err)
-			continue
-		}
-
-		requisitosOrganizada = append(requisitosOrganizada, map[string]interface{}{
-			"Nombre":               requisitoMap["RequisitoId"].(map[string]interface{})["Nombre"],
-			"PorcentajeGeneral":    requisitoMap["PorcentajeGeneral"],
-			"PorcentajeEspecifico": PorcentajeEspecifico,
-			"ProyectoAcademico":    ProyectoAcademico["Nombre"],
-			"PeriodoId":            periodo,
-		})
-
+	// sin criterios activos no hay columnas que armar
+	if len(criterios) == 0 {
+		return requestresponse.APIResponseDTO(false, 404, nil, "No hay criterios activos para el periodo y programa proporcionados")
 	}
 
 	//Consulta Inscripciones correspondientes al periodo y proyecto
@@ -309,45 +117,52 @@ func ListadoInscripcionEvaluacion(idPeriodo int64, idProyecto int64) (APIRespons
 		}
 
 		//Consulta detalle evaluacion
-		errEvaluacion := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=InscripcionId:"+idInscripcion, &detalleEvaluacion)
+		errEvaluacion := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=Activo:true,InscripcionId:"+idInscripcion+"&sortby=Id&order=asc&limit=0", &detalleEvaluacion)
 		if errEvaluacion != nil {
 			return requestresponse.APIResponseDTO(false, 500, nil, "Error al consultar la evaluacion en EvaluacionInscripcionService: "+errEvaluacion.Error())
 		}
 
-		for _, detalle := range detalleEvaluacion.([]interface{}) {
+		datosInscripcion, _ := inscripcion.(map[string]interface{})
+		persona, _ := consultaPorPersona.(map[string]interface{})
+		datos, _ := persona["Data"].(map[string]interface{})
+		tipoIdentificacion, _ := datos["TipoIdentificacion"].(map[string]interface{})
+		tipoInscripcion, _ := datosInscripcion["TipoInscripcionId"].(map[string]interface{})
 
-			var detalleEvalaucionJson map[string]interface{}
-			detalleEvaluacionOrganizada = nil
-			detalle := detalle.(map[string]interface{})
-
-			DetalleCalificacionstr := detalle["DetalleCalificacion"].(string)
-
-			if err := json.Unmarshal([]byte(DetalleCalificacionstr), &detalleEvalaucionJson); err != nil {
-				fmt.Println("Error deserializando PorcentajeEspecifico:", err)
-				continue
-			}
-
-			detalleEvaluacionOrganizada = append(detalleEvaluacionOrganizada, map[string]interface{}{
-				"Nombre":              detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Nombre"],
-				"DetalleCalificacion": detalleEvalaucionJson,
-			})
-		}
-
-		dataOrganizada = append(dataOrganizada, map[string]interface{}{
-			"Id":                inscripcion.(map[string]interface{})["Id"],
-			"TipoDocumento":     consultaPorPersona.(map[string]interface{})["Data"].(map[string]interface{})["TipoIdentificacion"].(map[string]interface{})["Nombre"],
-			"Documento":         consultaPorPersona.(map[string]interface{})["Data"].(map[string]interface{})["NumeroIdentificacion"],
-			"Nombre":            consultaPorPersona.(map[string]interface{})["Data"].(map[string]interface{})["NombreCompleto"],
-			"TipoInscripcionId": inscripcion.(map[string]interface{})["TipoInscripcionId"].(map[string]interface{})["Nombre"],
-			"DetalleEvaluacion": detalleEvaluacionOrganizada,
+		filas = append(filas, filaReporte{
+			TipoDocumento:   tipoIdentificacion["Nombre"],
+			Documento:       datos["NumeroIdentificacion"],
+			Nombre:          datos["NombreCompleto"],
+			TipoInscripcion: tipoInscripcion["Nombre"],
+			Detalles:        detallesDeRequisitosActivos(detallesVigentes(comoDetalles(detalleEvaluacion)), comoDetalles(requisitos)),
 		})
-		respuesta = append(respuesta, dataOrganizada...)
 	}
 
-	documento = ListarDataInscripcionEvaluacion(dataOrganizada, requisitosOrganizada)
+	programa, _ := ProyectoAcademico["Nombre"].(string)
+	documento, err := excelInscripcionEvaluacion(filas, criterios, programa+" "+periodo)
+	if err != nil {
+		return requestresponse.APIResponseDTO(false, 500, nil, "Error al generar el Excel: "+err.Error())
+	}
 
-	return requestresponse.APIResponseDTO(true, 200, documento)
+	return requestresponse.APIResponseDTO(true, 200, map[string]interface{}{"Excel": documento})
+}
 
+// puntajeGlobal devuelve el puntaje global del detalle del ICFES, que según quién lo guardó está como "global" o
+// "GLOBAL", en número o en texto.
+func puntajeGlobal(detalle map[string]interface{}) interface{} {
+	if valor, ok := detalle["global"]; ok && valor != nil {
+		return valor
+	}
+	return detalle["GLOBAL"]
+}
+
+// primerRegistro devuelve el primer elemento de una respuesta del CRUD. Sin lista devuelve un registro vacío, para que
+// la persona salga igual en el listado.
+func primerRegistro(lista []interface{}) (map[string]interface{}, bool) {
+	if len(lista) == 0 {
+		return map[string]interface{}{}, true
+	}
+	registro, ok := lista[0].(map[string]interface{})
+	return registro, ok
 }
 
 func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, id_Curricular string) (APIResponseDTO requestresponse.APIResponse) {
@@ -356,7 +171,6 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 	var aspirantes []interface{}
 	var personas []map[string]interface{}
 	var ICFES []interface{}
-	var inscripcionesPregrado []interface{}
 
 	// Convertir id_Estado_Formacion a float64
 	id_Estado_FormacionFloat, err := strconv.ParseFloat(id_Estado_Fomracion, 64)
@@ -364,13 +178,15 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 		log.Fatalf("Error al convertir id_Estado_Formacion a float64: %v", err)
 	}
 
-	errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=ProgramaAcademicoId:"+id_Curricular+"&PeriodoId:"+id_Periodo, &inscripciones)
+	errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=Activo:true,ProgramaAcademicoId:"+id_Curricular+",PeriodoId:"+id_Periodo+"&sortby=Id&order=asc&limit=0", &inscripciones)
 	if errInscripcion != nil {
 		return requestresponse.APIResponseDTO(false, 500, "Error en consultar Inscripciones: "+errInscripcion.Error())
 	}
 
 	for _, inscripcion := range inscripciones {
-		if inscripcion.(map[string]interface{})["EstadoInscripcionId"].(map[string]interface{})["Id"].(float64) == id_Estado_FormacionFloat {
+		// sin resultados el CRUD devuelve [{}]: el estado no viene
+		estado, ok := inscripcion.(map[string]interface{})["EstadoInscripcionId"].(map[string]interface{})
+		if ok && estado["Id"] == id_Estado_FormacionFloat {
 			aspirantes = append(aspirantes, inscripcion)
 		}
 
@@ -379,6 +195,7 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 	for _, aspirante := range aspirantes {
 		var tercero []interface{}
 		var dataDocumento []interface{}
+		var inscripcionesPregrado []interface{}
 		idInscripcion := aspirante.(map[string]interface{})["Id"].(float64)
 		personaId := aspirante.(map[string]interface{})["PersonaId"].(float64)
 		idInscripcionString := strconv.Itoa(int(idInscripcion))
@@ -399,7 +216,8 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 			return requestresponse.APIResponseDTO(false, 500, "Error en consultar Inscripciones Pregrados: "+errInscripcionPregrado.Error())
 		}
 
-		errDataSNP := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=InscripcionId:"+idInscripcionString, &ICFES)
+		ICFES = nil // decodificar sobre la lista anterior puede conservar los datos de otra persona
+		errDataSNP := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=Activo:true,InscripcionId:"+idInscripcionString+"&sortby=Id&order=desc&limit=0", &ICFES)
 		if errDataSNP != nil {
 			return requestresponse.APIResponseDTO(false, 500, "Error en consultar DetalleEvaluaciones: "+errDataSNP.Error())
 		}
@@ -407,42 +225,48 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 		if aspiranteMap, ok := aspirante.(map[string]interface{}); ok {
 			if terceroMap, ok := tercero[0].(map[string]interface{}); ok {
 				if documentoMap, ok := dataDocumento[0].(map[string]interface{}); ok {
-					if inscripcionesPregradoMap, ok := inscripcionesPregrado[0].(map[string]interface{}); ok {
-						for consultaICFESFor := range ICFES {
-							if consultaICFESMap, ok := ICFES[consultaICFESFor].(map[string]interface{}); ok {
-								if consultaICFESMap["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Nombre"] == "ICFES" {
-									detalleCalificacionString := consultaICFESMap["DetalleCalificacion"].(string)
-									var detalleCalificacionObj map[string]interface{}
+					if inscripcionesPregradoMap, ok := primerRegistro(inscripcionesPregrado); ok {
+						// entran todos los admitidos: sin evaluación del ICFES la columna queda vacía. La lista viene de
+						// mayor a menor Id, así que vale la primera del ICFES
+						var globalValue interface{}
+						for _, consultaICFESMap := range detallesVigentes(comoDetalles(ICFES)) {
+							if consultaICFESMap["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Nombre"] == "ICFES" {
+								var detalleCalificacionObj map[string]interface{}
 
-									// Convertir el string JSON a []byte y luego deserializarlo
-									err := json.Unmarshal([]byte(detalleCalificacionString), &detalleCalificacionObj)
-									if err != nil {
-										log.Fatalf("Error al deserializar DetalleCalificacion: %v", err)
-									}
-
-									globalValue := detalleCalificacionObj["GLOBAL"]
-
-									persona := map[string]interface{}{
-										"Credencial":  " ",
-										"Nombre":      fmt.Sprintf("%s %s", terceroMap["PrimerNombre"], terceroMap["SegundoNombre"]),
-										"Apellido":    fmt.Sprintf("%s %s", terceroMap["PrimerApellido"], terceroMap["SegundoApellido"]),
-										"Documento":   documentoMap["Numero"],
-										"SNP":         inscripcionesPregradoMap["CodigoIcfes"],
-										"ICFES":       globalValue,
-										"Ponderado":   aspiranteMap["NotaFinal"],
-										"Inscripcion": aspiranteMap["TipoInscripcionId"].(map[string]interface{})["Nombre"],
-										"Estado":      aspiranteMap["EstadoInscripcionId"].(map[string]interface{})["Nombre"],
-									}
-									personas = append(personas, persona)
+								// Convertir el string JSON a []byte y luego deserializarlo
+								err := json.Unmarshal([]byte(consultaICFESMap["DetalleCalificacion"].(string)), &detalleCalificacionObj)
+								if err != nil {
+									log.Fatalf("Error al deserializar DetalleCalificacion: %v", err)
 								}
+
+								globalValue = puntajeGlobal(detalleCalificacionObj)
+								break
 							}
 						}
+
+						persona := map[string]interface{}{
+							"Credencial":  " ",
+							"Nombre":      fmt.Sprintf("%s %s", terceroMap["PrimerNombre"], terceroMap["SegundoNombre"]),
+							"Apellido":    fmt.Sprintf("%s %s", terceroMap["PrimerApellido"], terceroMap["SegundoApellido"]),
+							"Documento":   documentoMap["Numero"],
+							"SNP":         inscripcionesPregradoMap["CodigoIcfes"],
+							"ICFES":       globalValue,
+							"Ponderado":   aspiranteMap["NotaFinal"],
+							"Inscripcion": aspiranteMap["TipoInscripcionId"].(map[string]interface{})["Nombre"],
+							"Estado":      aspiranteMap["EstadoInscripcionId"].(map[string]interface{})["Nombre"],
+						}
+						personas = append(personas, persona)
 
 					}
 
 				}
 			}
 		}
+	}
+
+	// sin admitidos no hay nada que imprimir: se responde una lista vacía
+	if len(personas) == 0 {
+		return requestresponse.APIResponseDTO(true, 200, []interface{}{})
 	}
 
 	//Esto se pasara a otra funcion
@@ -517,7 +341,7 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 
 	}
 
-	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx-1))
+	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx))
 	if errDimesion != nil {
 		return helpers.ErrEmiter(errDimesion)
 	}
@@ -525,6 +349,11 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 	if err := file.SaveAs("static/templates/ListadoAdmitidosDiligenciado.xlsx"); err != nil {
 		log.Fatal(err)
 		return errEmiter(err)
+	}
+
+	anchoPagina, err := prepararListadoParaPdf(file, "Hoja1", indx)
+	if err != nil {
+		return helpers.ErrEmiter(err)
 	}
 
 	//Conversión a pdf
@@ -543,7 +372,7 @@ func ListadoAspirantesAdmitidos(id_Periodo string, id_Estado_Fomracion string, i
 		CustomSize: xlsx2pdf.PageFormat{
 			Orientation: "L",
 			Wd:          215.9,
-			Ht:          1778,
+			Ht:          anchoPagina,
 		},
 	}
 
@@ -728,7 +557,7 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 		fmt.Println(err)
 	}
 
-	indx := 0
+	indx := 7 // sin personas quedan solo los encabezados
 
 	if id_Estado_Formacion == "11" {
 		file.SetCellValue("Hoja1", "B"+strconv.Itoa(6), "Listado de oficializados")
@@ -762,7 +591,7 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 
 	}
 
-	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx-1))
+	errDimesion := file.SetSheetDimension("Hoja1", fmt.Sprintf("A1:J%d", indx))
 	if errDimesion != nil {
 		return helpers.ErrEmiter(errDimesion)
 	}
@@ -770,6 +599,11 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 	if err := file.SaveAs("static/templates/ListadoOficializadosOficializadosDiligenciado.xlsx"); err != nil {
 		log.Fatal(err)
 		return errEmiter(err)
+	}
+
+	anchoPagina, err := prepararListadoParaPdf(file, "Hoja1", indx)
+	if err != nil {
+		return helpers.ErrEmiter(err)
 	}
 
 	//Conversión a pdf
@@ -788,7 +622,7 @@ func ListadoAspirantesOficializados(id_Periodo string, id_Nivel_Fomracion string
 		CustomSize: xlsx2pdf.PageFormat{
 			Orientation: "L",
 			Wd:          215.9,
-			Ht:          1778,
+			Ht:          anchoPagina,
 		},
 	}
 
