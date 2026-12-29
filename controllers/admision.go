@@ -23,6 +23,7 @@ func (c *AdmisionController) URLMapping() {
 	c.Mapping("GetAspirantesByPeriodoByProyecto", c.GetAspirantesByPeriodoByProyecto)
 	c.Mapping("SoporteConfiguracion", c.SoporteConfiguracion)
 	c.Mapping("PostEvaluacionAspirantes", c.PostEvaluacionAspirantes)
+	c.Mapping("PostCargueSnp", c.PostCargueSnp)
 	c.Mapping("GetEvaluacionAspirantes", c.GetEvaluacionAspirantes)
 	c.Mapping("PutNotaFinalAspirantes", c.PutNotaFinalAspirantes)
 	c.Mapping("CriteriosSubcriterios", c.CriteriosSubcriterios)
@@ -117,6 +118,85 @@ func (c *AdmisionController) PostEvaluacionAspirantes() {
 	respuesta := services.RegistrarEvaluaciones(data)
 	c.Ctx.Output.SetStatus(respuesta.Status)
 	c.Data["json"] = respuesta
+	c.ServeJSON()
+}
+
+// PostCargueSnp ...
+// @Title PostCargueSnp
+// @Description Carga un bloque de filas del archivo de PRISMA (SNP). Cada fila se cruza por documento; si no aparece y el SNP coincide con una ficha, se identifica por el documento del examen guardado en la ficha o, si no, por el nombre, y se deja en pendiente de separación si ninguno coincide. Se escribe en cada inscripción de pregrado de la persona en el periodo con la ponderación de su programa. Devuelve el reporte por categorías y el detalle de las filas no guardadas.
+// @Param   body        body    {}  true        "PeriodoId, Encabezado (opcional) y Filas [{Linea, Columnas}]"
+// @Success 200 {}
+// @Failure 400 body is empty o inválido
+// @Failure 502 un servicio consultado no respondió
+// @router /cargue-snp [post]
+func (c *AdmisionController) PostCargueSnp() {
+	defer errorhandler.HandlePanic(&c.Controller)
+
+	respuesta := services.RegistrarCargueSnp(c.Ctx.Input.RequestBody)
+	c.Ctx.Output.SetStatus(respuesta.Status)
+	c.Data["json"] = respuesta
+	c.ServeJSON()
+}
+
+// GetListadoSnpPregrado ...
+// @Title GetListadoSnpPregrado
+// @Description Lista, paginado, a los aspirantes de pregrado del periodo con ficha activa del examen de Estado (SNP), de cualquier estado de inscripción. Facultad y programa son solo filtros. Devuelve los contadores con y sin ficha y verifica el pago del recibo únicamente de las filas de la página (Pago, Pendiente pago, Vencido, Sin recibo, Recibo no encontrado o Sin verificar; lo que no responde dentro del presupuesto de la página queda Sin verificar).
+// @Param	periodo		query 	int	true	"Id del periodo"
+// @Param	programa	query 	int	false	"Id del programa (tiene prioridad sobre la facultad)"
+// @Param	facultad	query 	int	false	"Id de la facultad"
+// @Param	limite		query 	int	false	"Filas por página (por defecto 25, máximo 100)"
+// @Param	desplazamiento	query 	int	false	"Filas que se saltan"
+// @Param	busqueda	query 	string	false	"Texto a buscar dentro del periodo (y del filtro): SNP, documento del examen, documento actual o nombre de la persona; con él el listado son solo las coincidencias"
+// @Success 200 {}
+// @Failure 400 parámetros inválidos
+// @Failure 502 un servicio consultado no respondió
+// @router /listado-snp-pregrado [get]
+func (c *AdmisionController) GetListadoSnpPregrado() {
+	defer errorhandler.HandlePanic(&c.Controller)
+
+	periodo, errPeriodo := c.GetInt("periodo")
+	programa, errPrograma := c.GetInt("programa", 0)
+	facultad, errFacultad := c.GetInt("facultad", 0)
+	limite, errLimite := c.GetInt("limite", 0)
+	desplazamiento, errDesp := c.GetInt("desplazamiento", 0)
+	busqueda := c.GetString("busqueda")
+
+	if errPeriodo != nil || errPrograma != nil || errFacultad != nil || errLimite != nil || errDesp != nil {
+		c.Ctx.Output.SetStatus(400)
+		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
+	} else {
+		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento, busqueda)
+		c.Ctx.Output.SetStatus(respuesta.Status)
+		c.Data["json"] = respuesta
+	}
+	c.ServeJSON()
+}
+
+// GetDescargaSnpPregrado ...
+// @Title GetDescargaSnpPregrado
+// @Description Devuelve un bloque de las fichas activas de SNP de pregrado de todo el periodo y de toda la universidad (sin filtrar por facultad ni programa) con el estado real de su recibo, para armar el archivo de descarga. Las filas que el presupuesto de tiempo de la llamada no alcanza a verificar no se devuelven: Siguiente indica desde dónde pedir el resto.
+// @Param	periodo		query 	int	true	"Id del periodo"
+// @Param	desplazamiento	query 	int	false	"Filas que se saltan (por defecto 0)"
+// @Param	limite		query 	int	false	"Filas por bloque (por defecto 100, máximo 200)"
+// @Success 200 {}
+// @Failure 400 parámetros inválidos
+// @Failure 502 un servicio consultado no respondió
+// @router /descarga-snp-pregrado [get]
+func (c *AdmisionController) GetDescargaSnpPregrado() {
+	defer errorhandler.HandlePanic(&c.Controller)
+
+	periodo, errPeriodo := c.GetInt("periodo")
+	desplazamiento, errDesp := c.GetInt("desplazamiento", 0)
+	limite, errLimite := c.GetInt("limite", 0)
+
+	if errPeriodo != nil || errDesp != nil || errLimite != nil {
+		c.Ctx.Output.SetStatus(400)
+		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
+	} else {
+		respuesta := services.ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite)
+		c.Ctx.Output.SetStatus(respuesta.Status)
+		c.Data["json"] = respuesta
+	}
 	c.ServeJSON()
 }
 

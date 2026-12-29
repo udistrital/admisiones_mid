@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1236,7 +1237,7 @@ func CalcularPuntajeFinalDeAspirantes(data []byte) (APIResponseDTO requestrespon
 
 	// consultar los criteriosRequerido en la evaluacion (periodoAcademico, nivel, periodo)
 
-	errCriteriosRequeridos := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"requisito_programa_academico?query=ProgramaAcademicoId:"+ProgramaAcademicoId+",PeriodoId:"+PeriodoId, &requisitoProgramaAcademicoResponse)
+	errCriteriosRequeridos := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"requisito_programa_academico?query=ProgramaAcademicoId:"+ProgramaAcademicoId+",PeriodoId:"+PeriodoId+"&limit=0", &requisitoProgramaAcademicoResponse)
 	if errCriteriosRequeridos != nil {
 		return requestresponse.APIResponseDTO(false, 400, errCriteriosRequeridos, "Error al obtener criteriosRequeridos")
 	}
@@ -1245,7 +1246,7 @@ func CalcularPuntajeFinalDeAspirantes(data []byte) (APIResponseDTO requestrespon
 	}
 	var sumaCriterios float64 = 0
 	for _, requisito := range requisitoProgramaAcademicoResponse {
-		if requisito["Activo"].(bool) {
+		if requisito["Activo"] == true {
 			porcentaje := requisito["PorcentajeGeneral"].(float64)
 			sumaCriterios += porcentaje
 			// Un criterio sin peso no aporta al ponderado: no se exige su evaluación.
@@ -1277,23 +1278,24 @@ func CalcularPuntajeFinalDeAspirantes(data []byte) (APIResponseDTO requestrespon
 		inscripcionId := fmt.Sprintf("%v", (*Inscripcion)[0]["Id"])
 
 		// Consulta los detalles de evaluacion por inscripcion, programa academico y periodo []evaluaciones
+		// lista nueva por persona: decodificar sobre la anterior puede conservar sus datos
+		DetalleEvaluacion = &[]map[string]interface{}{}
 		errDetalleEvaluacion := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=InscripcionId:"+inscripcionId+",RequisitoProgramaAcademicoId__ProgramaAcademicoId:"+ProgramaAcademicoId+",RequisitoProgramaAcademicoId__PeriodoId:"+PeriodoId+",Activo:true&limit=0", &DetalleEvaluacion)
 
 		if errDetalleEvaluacion != nil {
 			return requestresponse.APIResponseDTO(false, 400, nil, "Error al obtener detalle_evaluacion")
 		}
 
-		if DetalleEvaluacion == nil || len(*DetalleEvaluacion) == 0 || fmt.Sprintf("%v", (*DetalleEvaluacion)[0]) == "map[]" {
+		// cuenta un detalle por requisito del programa, y solo de requisitos activos
+		detalles := detallesDeRequisitosActivos(detallesVigentes(*DetalleEvaluacion), requisitoProgramaAcademicoResponse)
+		if len(detalles) == 0 {
 			continue
 		}
 
-		// verificar que el detalle de evaluacion cuente con los criterios requeridos
-
-		// 1. Verificar que los criterios requeridos esten en el detalle de evaluacion
 		criteriosValidos := true
 		for _, criterio := range criteriosRequeridos {
 			existe := false
-			for _, detalle := range *DetalleEvaluacion {
+			for _, detalle := range detalles {
 				if fmt.Sprintf("%v", detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Id"]) == fmt.Sprintf("%v", criterio["Id"]) {
 					existe = true
 					break
@@ -1310,13 +1312,7 @@ func CalcularPuntajeFinalDeAspirantes(data []byte) (APIResponseDTO requestrespon
 		}
 
 		// calcula la nota final
-		NotaFinal := 0.0
-		for _, detalle := range *DetalleEvaluacion {
-			NotaFinal += detalle["NotaRequisito"].(float64)
-		}
-
-		NotaFinal = math.Round(NotaFinal*100) / 100
-
+		NotaFinal := sumarNotaRequisito(detalles)
 		(*Inscripcion)[0]["NotaFinal"] = NotaFinal
 
 		var inscripcionPut map[string]interface{}
@@ -1399,7 +1395,7 @@ func IterarEvaluacion(id_periodo string, id_programa string, id_requisito string
 		return requestresponse.APIResponseDTO(true, 200, nil, "No hay registros disponibles")
 	}
 
-	for _, evaluacion := range DetalleEvaluacion {
+	for _, evaluacion := range detallesVigentes(DetalleEvaluacion) {
 		var Evaluacion map[string]interface{}
 		DetalleEspecifico := evaluacion["DetalleCalificacion"].(string)
 
@@ -1460,184 +1456,6 @@ func IterarEvaluacion(id_periodo string, id_programa string, id_requisito string
 }
 
 // FUNCIONES QUE SE USAN EN POST EVALUACION ASPIRANTES
-
-func validarAsistenciaPostEvaluacion(Asistencia *interface{}, PorcentajeEspJSON map[string]interface{}, k int, Ponderado *float64, DetalleCalificacion *string, aux2 interface{}, k2 string, ultimo bool) {
-	if *Asistencia != nil {
-		if *Asistencia == true {
-			f, _ := strconv.ParseFloat(fmt.Sprintf("%v", PorcentajeEspJSON["areas"].([]interface{})[k].(map[string]interface{})["Porcentaje"]), 64) //Porcentaje del subcriterio
-			j, _ := strconv.ParseFloat(fmt.Sprintf("%v", aux2), 64)                                                                                 //Nota subcriterio
-			PonderadoAux := j * (f / 100)
-			*Ponderado = *Ponderado + PonderadoAux
-			if k+1 == len(PorcentajeEspJSON["areas"].([]interface{})) {
-				*DetalleCalificacion = *DetalleCalificacion + "{" + fmt.Sprintf("%q", k2) + ":" + fmt.Sprintf("%q", aux2) + ", \"Ponderado\":" + fmt.Sprintf("%.2f", PonderadoAux) + "},\n"
-				ultimo = true
-			} else {
-				*DetalleCalificacion = *DetalleCalificacion + "{" + fmt.Sprintf("%q", k2) + ":" + fmt.Sprintf("%q", aux2) + ", \"Ponderado\":" + fmt.Sprintf("%.2f", PonderadoAux) + "},\n"
-			}
-		} else {
-			// Si el estudiante inscrito no asiste tendrá una calificación de 0
-			*Ponderado = 0
-			if k+1 == len(PorcentajeEspJSON["areas"].([]interface{})) {
-				*DetalleCalificacion = *DetalleCalificacion + "{" + fmt.Sprintf("%q", k2) + ":\"0\", \"Ponderado\":\"0\"},\n"
-				ultimo = true
-			} else {
-				*DetalleCalificacion = *DetalleCalificacion + "{" + fmt.Sprintf("%q", k2) + ":\"0\", \"Ponderado\":\"0\"},\n"
-			}
-		}
-	} else {
-		f, _ := strconv.ParseFloat(fmt.Sprintf("%v", PorcentajeEspJSON["areas"].([]interface{})[k].(map[string]interface{})["Porcentaje"]), 64) //Porcentaje del subcriterio
-		j, _ := strconv.ParseFloat(fmt.Sprintf("%v", aux2), 64)                                                                                 //Nota subcriterio
-		PonderadoAux := j * (f / 100)
-		*Ponderado = *Ponderado + PonderadoAux
-		if k+1 == len(PorcentajeEspJSON["areas"].([]interface{})) {
-			*DetalleCalificacion = *DetalleCalificacion + "{" + fmt.Sprintf("%q", k2) + ":" + fmt.Sprintf("%q", aux2) + ", \"Ponderado\":" + fmt.Sprintf("%.2f", PonderadoAux) + "},\n"
-			ultimo = true
-		} else {
-			*DetalleCalificacion = *DetalleCalificacion + "{" + fmt.Sprintf("%q", k2) + ":" + fmt.Sprintf("%q", aux2) + ", \"Ponderado\":" + fmt.Sprintf("%.2f", PonderadoAux) + "},\n"
-		}
-	}
-}
-
-func calculoSubCriteriosPostEvaluacion(Asistencia interface{}, AspirantesData []interface{}, PorcentajeGeneral interface{}, Ponderado *float64, DetalleCalificacion *string, i int) {
-	if Asistencia != nil {
-		if Asistencia == true {
-			f, _ := strconv.ParseFloat(fmt.Sprintf("%v", AspirantesData[i].(map[string]interface{})["Puntuacion"]), 64) //Puntaje del aspirante
-			g, _ := strconv.ParseFloat(fmt.Sprintf("%v", PorcentajeGeneral), 64)                                        //Porcentaje del criterio
-			*Ponderado = f * (g / 100)                                                                                  //100% del puntaje que obtuvo el aspirante
-			*DetalleCalificacion = "{\n \"areas\": [\n {\"Puntuacion\":" + fmt.Sprintf("%q", AspirantesData[i].(map[string]interface{})["Puntuacion"]) + "}\n]\"n}"
-		} else {
-			// Si el estudiante inscrito no asiste tendrá una calificación de 0
-			*Ponderado = 0
-			*DetalleCalificacion = "{\n \"areas\": [\n {\"Puntuacion\": \"0\"}\n]\n}"
-		}
-	} else {
-		f, _ := strconv.ParseFloat(fmt.Sprintf("%v", AspirantesData[i].(map[string]interface{})["Puntuacion"]), 64) //Puntaje del aspirante
-		g, _ := strconv.ParseFloat(fmt.Sprintf("%v", PorcentajeGeneral), 64)                                        //Porcentaje del criterio
-		*Ponderado = f * (g / 100)                                                                                  //100% del puntaje que obtuvo el aspirante
-		*DetalleCalificacion = "{\n \"areas\": [\n {\"Puntuacion\":" + fmt.Sprintf("%q", AspirantesData[i].(map[string]interface{})["Puntuacion"]) + "}\n]\"n}"
-	}
-}
-
-func solictiudDetalleEvaluacionPostEvaluacion(DetalleEvaluacion map[string]interface{}, respuesta *[]map[string]interface{}, i int, errorGetAll *bool, alertas *[]interface{}, alerta *models.Alert) interface{} {
-
-	errDetalleEvaluacion := request.SendJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion", "POST", &DetalleEvaluacion, (*respuesta)[i])
-	if errDetalleEvaluacion == nil {
-		if DetalleEvaluacion != nil && fmt.Sprintf("%v", DetalleEvaluacion) != "map[]" {
-			//respuesta[i] = DetalleEvaluacion
-			return nil
-		} else {
-			*errorGetAll = true
-			ManejoError(alerta, alertas, errorGetAll, "No data found")
-			return map[string]interface{}{"Response": *alerta}
-		}
-	} else {
-		ManejoError(alerta, alertas, errorGetAll, "", errDetalleEvaluacion)
-		return map[string]interface{}{"Response": *alerta}
-	}
-}
-
-func validarPorcentajesPostEvaluacion(PorcentajeEspJSON map[string]interface{}, Ponderado *float64, DetalleCalificacion *string, Evaluacion map[string]interface{}, i int, Asistencia *interface{}, PorcentajeGeneral interface{}, AspirantesData []interface{}) {
-	if PorcentajeEspJSON != nil && fmt.Sprintf("%v", PorcentajeEspJSON) != "map[]" {
-		//Calculos para los criterios que cuentan con subcriterios)
-		*Ponderado = 0
-		*DetalleCalificacion = "{\n\"areas\":\n["
-		ultimo := false
-
-		for k := range PorcentajeEspJSON["areas"].([]interface{}) {
-			for _, aux := range PorcentajeEspJSON["areas"].([]interface{})[k].(map[string]interface{}) {
-				for k2, aux2 := range Evaluacion["Aspirantes"].([]interface{})[i].(map[string]interface{}) {
-					if ultimo {
-						break
-					}
-					if aux == k2 {
-						//Si existe la columna de asistencia se hace la validación de la misma
-						validarAsistenciaPostEvaluacion(Asistencia, PorcentajeEspJSON, k, Ponderado, DetalleCalificacion, aux2, k2, ultimo)
-					}
-				}
-			}
-		}
-		g, _ := strconv.ParseFloat(fmt.Sprintf("%v", PorcentajeGeneral), 64)
-		*Ponderado = *Ponderado * (g / 100)
-		if *Asistencia == true && *Asistencia != nil {
-			*DetalleCalificacion = *DetalleCalificacion + "{\"Asistencia\": true" + "}]\n}"
-		} else {
-			*DetalleCalificacion = *DetalleCalificacion + "{\"Asistencia\": false" + "}]\n}"
-		}
-	} else {
-		//Calculos para los criterios que no tienen subcriterios
-		//Si existe la columna de asistencia se hace la validación de la misma
-
-		calculoSubCriteriosPostEvaluacion(*Asistencia, AspirantesData, PorcentajeGeneral, Ponderado, DetalleCalificacion, i)
-	}
-}
-
-func solicitudInscripcionesPostEvaluacion(PersonaId interface{}, ProgramaAcademicoId interface{}, PeriodoId interface{}, Inscripciones *[]map[string]interface{}, PorcentajeEspJSON map[string]interface{}, Ponderado *float64, DetalleCalificacion *string, Evaluacion map[string]interface{}, i int, Asistencia *interface{}, PorcentajeGeneral interface{}, AspirantesData []interface{}, respuesta *[]map[string]interface{}, Requisito []map[string]interface{}, DetalleEvaluacion map[string]interface{}, errorGetAll *bool, alertas *[]interface{}, alerta *models.Alert) interface{} {
-
-	errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=PersonaId:"+fmt.Sprintf("%v", PersonaId)+",ProgramaAcademicoId:"+fmt.Sprintf("%v", ProgramaAcademicoId)+",PeriodoId:"+fmt.Sprintf("%v", PeriodoId), Inscripciones)
-
-	if errInscripcion == nil {
-		if *Inscripciones != nil && fmt.Sprintf("%v", (*Inscripciones)[0]) != "map[]" {
-			validarPorcentajesPostEvaluacion(PorcentajeEspJSON, Ponderado, DetalleCalificacion, Evaluacion, i, Asistencia, PorcentajeGeneral, AspirantesData)
-			// JSON para el post detalle evaluacion
-			(*respuesta)[i] = map[string]interface{}{
-				"InscripcionId":                (*Inscripciones)[0]["Id"],
-				"RequisitoProgramaAcademicoId": Requisito[0],
-				"Activo":                       true,
-				"FechaCreacion":                time.Now(),
-				"FechaModificacion":            time.Now(),
-				"DetalleCalificacion":          *DetalleCalificacion,
-				"NotaRequisito":                *Ponderado,
-			}
-			//Función POST a la tabla detalle_evaluación
-
-			return solictiudDetalleEvaluacionPostEvaluacion(DetalleEvaluacion, respuesta, i, errorGetAll, alertas, alerta)
-		} else {
-			*errorGetAll = true
-			ManejoError(alerta, alertas, errorGetAll, "No data found")
-			return map[string]interface{}{"Response": *alerta}
-		}
-	} else {
-		*errorGetAll = true
-		ManejoError(alerta, alertas, errorGetAll, "", errInscripcion)
-		return map[string]interface{}{"Response": *alerta}
-	}
-}
-
-func SolicitudRequisitoPostEvaluacion(ProgramaAcademicoId interface{}, PeriodoId interface{}, Inscripciones *[]map[string]interface{}, Ponderado *float64, DetalleCalificacion *string, Evaluacion map[string]interface{}, AspirantesData []interface{}, respuesta *[]map[string]interface{}, Requisito []map[string]interface{}, DetalleEvaluacion map[string]interface{}, errorGetAll *bool, alertas *[]interface{}, alerta *models.Alert, CriterioId interface{}) interface{} {
-
-	errRequisito := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"requisito_programa_academico?query=ProgramaAcademicoId:"+fmt.Sprintf("%v", ProgramaAcademicoId)+",PeriodoId:"+fmt.Sprintf("%v", PeriodoId)+",RequisitoId:"+fmt.Sprintf("%v", CriterioId), &Requisito)
-	if errRequisito == nil {
-		if Requisito != nil && fmt.Sprintf("%v", Requisito[0]) != "map[]" {
-			//Se guarda JSON con los porcentajes específicos
-			var PorcentajeEspJSON map[string]interface{}
-			PorcentajeGeneral := Requisito[0]["PorcentajeGeneral"]
-			PorcentajeEspecifico := Requisito[0]["PorcentajeEspecifico"].(string)
-			if err := json.Unmarshal([]byte(PorcentajeEspecifico), &PorcentajeEspJSON); err == nil {
-				for i := 0; i < len(AspirantesData); i++ {
-					PersonaId := AspirantesData[i].(map[string]interface{})["Id"]
-					Asistencia := AspirantesData[i].(map[string]interface{})["Asistencia"]
-					if Asistencia == "" {
-						Asistencia = nil
-					}
-
-					//GET para obtener el numero de la inscripcion de la persona
-					if errSolicitud := solicitudInscripcionesPostEvaluacion(PersonaId, ProgramaAcademicoId, PeriodoId, Inscripciones, PorcentajeEspJSON, Ponderado, DetalleCalificacion, Evaluacion, i, &Asistencia, PorcentajeGeneral, AspirantesData, respuesta, Requisito, DetalleEvaluacion, errorGetAll, alertas, alerta); errSolicitud != nil {
-						return errSolicitud
-					}
-				}
-			}
-		} else {
-			*errorGetAll = true
-			ManejoError(alerta, alertas, errorGetAll, "No data found")
-			return map[string]interface{}{"Response": *alerta}
-		}
-	} else {
-		*errorGetAll = true
-		ManejoError(alerta, alertas, errorGetAll, "", errRequisito)
-		return map[string]interface{}{"Response": *alerta}
-	}
-	return nil
-}
 
 // FUNCIONES QUE SE USAN EN POST CRITERIO ICFES
 
@@ -2441,6 +2259,10 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 		return requestresponse.APIResponseDTO(false, 404, nil, "error: no se encontró el requisito del programa académico.")
 	}
 
+	if requisitoProgramaAcademico[0]["Activo"] != true {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: el criterio está desactivado para este programa y periodo.")
+	}
+
 	// Se obtiene el porcentaje general y especifico del requisito
 	var porcentajeEspecificoJSON map[string]interface{}
 	porcentajeGeneral := requisitoProgramaAcademico[0]["PorcentajeGeneral"]
@@ -2450,6 +2272,16 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 
 	if err := json.Unmarshal([]byte(porcentajeEspecifico), &porcentajeEspecificoJSON); err != nil {
 		return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo decodificar el porcentaje específico.")
+	}
+
+	// sin porcentajes en los subcriterios la nota saldría en 0: se rechaza
+	var subcriterios []map[string]interface{}
+	errSubcriterios := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"requisito?limit=0&query=RequisitoPadreId:"+fmt.Sprintf("%v", requisito["Id"]), &subcriterios)
+	if errSubcriterios != nil {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo obtener los subcriterios del criterio.")
+	}
+	if faltanPorcentajesSubcriterios(subcriterios, porcentajeEspecificoJSON) {
+		return requestresponse.APIResponseDTO(false, 400, nil, "error: falta configurar los porcentajes de los subcriterios de este criterio.")
 	}
 
 	// Una sola consulta por lote: inscripciones activas de las personas del lote en el programa y periodo.
@@ -2533,28 +2365,26 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 
 		// validar que no exista una evaluación previa, si existe entonces se desactiva y se crea una nueva
 		claveInscripcion := fmt.Sprintf("%v", inscripcion["Id"])
-		for _, evaluacionInscripcionPrevia := range evaluacionesPreviasPorInscripcion[claveInscripcion] {
-			evaluacionInscripcionPrevia["Activo"] = false
-
-			_, errResponseEvaluacionPut := requestresponse.Put(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion/"+fmt.Sprintf("%v", evaluacionInscripcionPrevia["Id"]), evaluacionInscripcionPrevia, requestresponse.ParseResonseNoFormat)
-
-			if errResponseEvaluacionPut != nil {
-				return requestresponse.APIResponseDTO(false, 400, errResponseEvaluacionPut, "error: no se pudo desactivar la evaluación previa.")
-			}
-		}
-
-		// Registrar la evaluación
+		// Primero se crea la nueva: si algo falla después, la persona no se queda sin evaluación, y mientras haya dos
+		// activas vale la de Id mayor.
 		var responseEvaluacion map[string]interface{}
 		errResponseEvaluacion := request.SendJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion", "POST", &responseEvaluacion, respuesta)
 		if errResponseEvaluacion != nil {
 			return requestresponse.APIResponseDTO(false, 400, nil, "error: no se pudo registrar la evaluación.")
 		}
 
-		if responseEvaluacion == nil || fmt.Sprintf("%v", responseEvaluacion) == "map[]" {
+		if responseEvaluacion["Id"] == nil {
 			return requestresponse.APIResponseDTO(false, 404, nil, "error: no se pudo registrar la evaluación.")
 		}
 
 		// si la misma persona aparece otra vez en el lote, la evaluación recién creada es la previa a desactivar
+		for _, evaluacionInscripcionPrevia := range evaluacionesPreviasPorInscripcion[claveInscripcion] {
+			evaluacionInscripcionPrevia["Activo"] = false
+			_, errResponseEvaluacionPut := requestresponse.Put(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion/"+fmt.Sprintf("%v", evaluacionInscripcionPrevia["Id"]), evaluacionInscripcionPrevia, requestresponse.ParseResonseNoFormat)
+			if errResponseEvaluacionPut != nil {
+				logs.Error("la evaluación nueva quedó registrada, pero no se pudo desactivar la anterior", evaluacionInscripcionPrevia["Id"], errResponseEvaluacionPut)
+			}
+		}
 		evaluacionesPreviasPorInscripcion[claveInscripcion] = []map[string]interface{}{responseEvaluacion}
 
 		respuestas = append(respuestas, responseEvaluacion)
@@ -3183,7 +3013,13 @@ func RecuperarDetallesEvaluacion(inscripcion_id string) ([]map[string]interface{
 	errDetalles := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=Activo:true,RequisitoProgramaAcademicoId.RequisitoId.CodigoAbreviacion:ICFES,InscripcionId:"+inscripcion_id+"&sortby=Id&order=asc&limit=0", &resultadoDetalles)
 	if errDetalles == nil && fmt.Sprintf("%v", resultadoDetalles[0]["System"]) != "map[]" {
 		if resultadoDetalles[0]["Status"] != 404 && resultadoDetalles[0]["Id"] != nil {
-			return resultadoDetalles, nil
+			// el que llama toma el primero: se deja el vigente de Id mayor
+			vigentes := detallesVigentes(resultadoDetalles)
+			if len(vigentes) == 0 {
+				return nil, fmt.Errorf("Not found resource")
+			}
+			sort.Slice(vigentes, func(a, b int) bool { return vigentes[a]["Id"].(float64) > vigentes[b]["Id"].(float64) })
+			return vigentes, nil
 		} else {
 			if resultadoDetalles[0]["Message"] == "Not found resource" {
 				return nil, fmt.Errorf("Not found resource")
@@ -3257,7 +3093,7 @@ func ConsultarEvaluacionDeAspirantes(periodoId int64, proyectoId int64, nivelId 
 
 	// 2. Consultar los criterios de evaluación
 
-	errCriteriosResponse := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+fmt.Sprintf("requisito_programa_academico?query=ProgramaAcademicoId:%v,PeriodoId:%v,Activo:true", proyectoId, periodoId), &criteriosResponse)
+	errCriteriosResponse := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+fmt.Sprintf("requisito_programa_academico?query=ProgramaAcademicoId:%v,PeriodoId:%v,Activo:true&limit=0", proyectoId, periodoId), &criteriosResponse)
 	imprimirMapa(criteriosResponse, "criteriosResponse")
 	if errCriteriosResponse != nil {
 		return requestresponse.APIResponseDTO(false, 404, nil, "error: en la peticion de los requisito programa academico."), nil
@@ -3303,10 +3139,11 @@ func ConsultarEvaluacionDeAspirantes(periodoId int64, proyectoId int64, nivelId 
 			return requestresponse.APIResponseDTO(false, 400, nil, "Error al obtener detalle_evaluacion"), nil
 		}
 
+		vigentes := detallesVigentes(*DetalleEvaluacion)
 		var criteriosEvaluados []map[string]interface{}
 		if DetalleEvaluacion != nil && *DetalleEvaluacion != nil {
 			for _, criterio := range criteriosResponse {
-				for _, detalle := range *DetalleEvaluacion {
+				for _, detalle := range vigentes {
 					if criterio["Id"] == detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["Id"] {
 						asistenciaEsRequerida := detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Asistencia"]
 
