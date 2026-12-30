@@ -48,11 +48,11 @@ func (s *servicioFalso) montar(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"Success": true, "Status": 200, "Data": s.responde(cuerpo.Recibos)})
 	}))
-	antes := beego.AppConfig.String("ServicioRecibosInscripcion")
-	beego.AppConfig.Set("ServicioRecibosInscripcion", srv.URL+"/")
+	antes := beego.AppConfig.String("CondorService")
+	beego.AppConfig.Set("CondorService", srv.URL+"/")
 	t.Cleanup(func() {
 		srv.Close()
-		beego.AppConfig.Set("ServicioRecibosInscripcion", antes)
+		beego.AppConfig.Set("CondorService", antes)
 	})
 	limpiarCachePago()
 }
@@ -191,9 +191,9 @@ func TestRecibosFallosQuedanSinVerificarYNoSeRecuerdan(t *testing.T) {
 }
 
 func TestRecibosServicioCaido(t *testing.T) {
-	antes := beego.AppConfig.String("ServicioRecibosInscripcion")
-	beego.AppConfig.Set("ServicioRecibosInscripcion", "http://127.0.0.1:1/")
-	defer beego.AppConfig.Set("ServicioRecibosInscripcion", antes)
+	antes := beego.AppConfig.String("CondorService")
+	beego.AppConfig.Set("CondorService", "http://127.0.0.1:1/")
+	defer beego.AppConfig.Set("CondorService", antes)
 	limpiarCachePago()
 	if r := estadosRecibosDescarga([]string{"1/2024"}, cfgRecibos, "Bearer x", time.Second); r["1/2024"] != ReciboSinVerificar {
 		t.Errorf("%v", r)
@@ -230,5 +230,31 @@ func TestRecibosElTokenNoSeGuarda(t *testing.T) {
 	}
 	if v := fmt.Sprintf("%v", cachePago); strings.Contains(v, "secreto") {
 		t.Error("el token quedó en la caché")
+	}
+}
+
+func TestDireccionConsultaPagos(t *testing.T) {
+	const condor = "http://servidor.invalid/condor_crud"
+	esperada := condor + "/v1/recibos-inscripcion/consulta-pagos"
+	for nombre, caso := range map[string]struct{ valor, direccion string }{
+		"sin barra":     {condor, esperada},
+		"con barra":     {condor + "/", esperada},
+		"vacía":         {"", ""},
+		"solo espacios": {"  ", ""},
+	} {
+		if d := direccionConsultaPagos(caso.valor); d != caso.direccion {
+			t.Errorf("%s: %q, se esperaba %q", nombre, d, caso.direccion)
+		}
+	}
+}
+
+func TestRecibosSinCondorService(t *testing.T) {
+	antes := beego.AppConfig.String("CondorService")
+	beego.AppConfig.Set("CondorService", "")
+	defer beego.AppConfig.Set("CondorService", antes)
+	limpiarCachePago()
+	r := estadosRecibos([]string{"1/2024", ""}, cfgRecibos, "Bearer x", 0)
+	if r["1/2024"] != ReciboSinVerificar || r[""] != ReciboSinRecibo {
+		t.Errorf("%v", r)
 	}
 }

@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	rutaConsultaPagos = "recibos-inscripcion/consulta-pagos"
-	bloqueRecibos     = 200 // recibos por llamada; las llamadas van una tras otra
+	rutaConsultaPagos = "v1/recibos-inscripcion/consulta-pagos" // dentro de condor_crud
+	bloqueRecibos     = 200                                     // recibos por llamada; las llamadas van una tras otra
 )
 
 var errAutenticacion = errors.New("el servicio de recibos respondió 401")
@@ -38,6 +38,16 @@ type claveRecibo struct {
 type estadoConsultado struct {
 	estado      string
 	fechaLimite string // AAAA-MM-DD; solo en pendientes y vencidos
+}
+
+// direccionConsultaPagos arma la dirección a partir de la de condor_crud, con o sin barra al final. Vacía si no está
+// configurada.
+func direccionConsultaPagos(condor string) string {
+	base := strings.TrimRight(strings.TrimSpace(condor), "/")
+	if base == "" {
+		return ""
+	}
+	return base + "/" + rutaConsultaPagos
 }
 
 func reciboSinNumero(r string) bool {
@@ -131,6 +141,11 @@ func resolverRecibos(recibos []string, cfg configListadoSnp, autorizacion string
 	if porAutenticacion > 0 {
 		logs.Warn(fmt.Sprintf("consulta de recibos: %d recibo(s) Sin verificar por autenticación: la petición llegó sin cabecera Authorization", porAutenticacion))
 	}
+	direccion := direccionConsultaPagos(beego.AppConfig.String("CondorService"))
+	if direccion == "" && len(claves)+porAutenticacion > 0 {
+		logs.Error(fmt.Sprintf("consulta de recibos: %d recibo(s) Sin verificar: CONDOR_SERVICE no está configurada", len(claves)+porAutenticacion))
+		return res, noProcesados
+	}
 	if len(claves) == 0 {
 		return res, noProcesados
 	}
@@ -143,7 +158,6 @@ func resolverRecibos(recibos []string, cfg configListadoSnp, autorizacion string
 	}
 	// no se siguen redirecciones: el token solo va al servicio configurado
 	cliente := &http.Client{Timeout: cfg.TimeoutPago, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	base := beego.AppConfig.String("ServicioRecibosInscripcion")
 
 	for inicio := 0; inicio < len(claves); inicio += bloqueRecibos {
 		fin := inicio + bloqueRecibos
@@ -154,7 +168,7 @@ func resolverRecibos(recibos []string, cfg configListadoSnp, autorizacion string
 		var estados map[claveRecibo]estadoConsultado
 		var err error
 		if ctx.Err() == nil {
-			estados, err = consultarPagos(ctx, cliente, base, autorizacion, bloque)
+			estados, err = consultarPagos(ctx, cliente, direccion, autorizacion, bloque)
 		}
 		if ctx.Err() != nil && estados == nil { // se acabó el presupuesto: este bloque y los siguientes quedan sin procesar
 			logs.Warn(fmt.Sprintf("consulta de recibos: el tiempo de la petición no alcanzó para %d recibo(s)", len(claves)-inicio))
@@ -205,15 +219,12 @@ func guardarEstados(res map[string]string, textos map[claveRecibo][]string, esta
 }
 
 // consultarPagos hace una llamada con un bloque de recibos. Los errores nunca incluyen la cabecera Authorization.
-func consultarPagos(ctx context.Context, cliente *http.Client, base, autorizacion string, bloque []claveRecibo) (map[claveRecibo]estadoConsultado, error) {
-	if base == "" {
-		return nil, errors.New("falta la dirección del servicio de recibos (ServicioRecibosInscripcion)")
-	}
+func consultarPagos(ctx context.Context, cliente *http.Client, direccion, autorizacion string, bloque []claveRecibo) (map[claveRecibo]estadoConsultado, error) {
 	cuerpo, err := json.Marshal(map[string]interface{}{"recibos": bloque})
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+rutaConsultaPagos, bytes.NewReader(cuerpo))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, direccion, bytes.NewReader(cuerpo))
 	if err != nil {
 		return nil, errors.New("la dirección del servicio de recibos no es válida")
 	}
