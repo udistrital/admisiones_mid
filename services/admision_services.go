@@ -2773,6 +2773,10 @@ func ConsultarEvaluacionDeAspirantes(periodoId int64, proyectoId int64, nivelId 
 		response []map[string]interface{}
 	)
 
+	if nivelId == nivelPregrado {
+		return evaluadosPregrado(int(periodoId), int(proyectoId), nuevosClientesPuntajeMinimo(configPuntajeMinimo())), nil
+	}
+
 	// 1. Consultar los aspirantes
 
 	ManejoCasosGetLista(2, periodoId, proyectoId, &aspirantesResponse)
