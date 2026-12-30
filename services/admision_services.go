@@ -2342,6 +2342,8 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 			continue
 		}
 
+		ponerGlobalAnterior(AspirantesData[i].(map[string]interface{}), evaluacionesPreviasPorInscripcion[fmt.Sprintf("%v", inscripcion["Id"])])
+
 		if len(porcentajeEspecificoJSON) > 0 {
 			ponderado, detalleCalificacion = calcularPonderadoConSubcriterios(porcentajeGeneral, porcentajeEspecificoJSON, AspirantesData[i].(map[string]interface{}), esNecesariaLaAsistenciaEnElRequisito)
 		} else {
@@ -2733,6 +2735,18 @@ func ListaAspirantes(idPeriodo int64, idProyecto int64, tipoLista int64) (APIRes
 			ExistError = true
 			break
 		}
+	}
+
+	if !ExistError && tipoLista == listaEvaluacionPregrado {
+		filas, err := aspirantesPregrado(int(idPeriodo), int(idProyecto), nuevosClientesPuntajeMinimo(leerConfiguracionCargueSnp()))
+		if err != nil {
+			return respuesta502(err, "No se pudo consultar los aspirantes de pregrado.")
+		}
+		listado = filas
+		if len(listado) > 0 {
+			return requestresponse.APIResponseDTO(true, 200, listado)
+		}
+		return requestresponse.APIResponseDTO(false, 404, nil, "No data found")
 	}
 
 	if !ExistError {
