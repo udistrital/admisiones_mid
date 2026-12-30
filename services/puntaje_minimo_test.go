@@ -5,18 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 )
 
 type fakePuntaje struct {
-	requisitos    []map[string]interface{}
-	inscripciones map[int]map[string]interface{}
-	orden         []int
-	detalles      map[int][]map[string]interface{}
-	falloDetalle  map[int]bool
-	falloGuardar  map[int]bool
-	pierdeCupo    bool
-	escrituras    []map[string]interface{}
+	requisitos     []map[string]interface{}
+	inscripciones  map[int]map[string]interface{}
+	orden          []int
+	detalles       map[int][]map[string]interface{}
+	falloLectura   error
+	consultas      int
+	mu             sync.Mutex
+	falloComprobar bool
+	falloGuardar   map[int]bool
+	pierdeCupo     bool
+	escrituras     []map[string]interface{}
 }
 
 func (f *fakePuntaje) RequisitosPrograma(int, int) ([]map[string]interface{}, error) {
@@ -32,18 +36,36 @@ func (f *fakePuntaje) Inscritos(int, int) ([]map[string]interface{}, error) {
 	return res, nil
 }
 
-func (f *fakePuntaje) DetallesIcfes(id int) ([]map[string]interface{}, error) {
-	if f.falloDetalle[id] {
+// DetallesIcfes devuelve en bloque los de todas las inscripciones.
+func (f *fakePuntaje) DetallesIcfes(int, int) ([]map[string]interface{}, error) {
+	f.consultas++
+	var res []map[string]interface{}
+	for id, lista := range f.detalles {
+		for _, d := range lista {
+			d = copiaJSON(d)
+			d["InscripcionId"] = float64(id)
+			res = append(res, d)
+		}
+	}
+	return res, f.falloLectura
+}
+
+func (f *fakePuntaje) InscripcionesPrograma(p, pr int) ([]map[string]interface{}, error) {
+	if f.falloComprobar {
 		return nil, errors.New("caído")
 	}
-	return f.detalles[id], nil
+	return f.Inscritos(p, pr)
 }
 
 func (f *fakePuntaje) Inscripcion(id int) (map[string]interface{}, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return copiaJSON(f.inscripciones[id]), nil
 }
 
 func (f *fakePuntaje) GuardarInscripcion(id int, cuerpo map[string]interface{}) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.falloGuardar[id] {
 		return errors.New("respondió 500")
 	}
@@ -92,7 +114,7 @@ func icfes(id int, calificacion string) map[string]interface{} {
 func escenarioPuntaje() *fakePuntaje {
 	f := &fakePuntaje{
 		requisitos:    []map[string]interface{}{criterioPuntaje(float64(300), true, true, true), criterioPuntaje(float64(450), false, true, true)},
-		inscripciones: map[int]map[string]interface{}{}, falloDetalle: map[int]bool{}, falloGuardar: map[int]bool{},
+		inscripciones: map[int]map[string]interface{}{}, falloGuardar: map[int]bool{},
 		detalles: map[int][]map[string]interface{}{
 			1: {icfes(1, `{"global":299}`)},
 			2: {icfes(2, `{"global":300}`)},
@@ -164,7 +186,7 @@ func TestPuntajeMinimoAplicaCambiandoSoloElEstado(t *testing.T) {
 	if !res.Aplicado || !reflect.DeepEqual(idsPuntaje(res.NoAdmitidos), []int{1, 5}) || len(res.Errores)+len(res.Omitidos) != 0 || len(f.escrituras) != 2 {
 		t.Fatalf("%+v", res)
 	}
-	despues := f.escrituras[0]
+	despues := f.inscripciones[1]
 	if estadoDe(despues) != 4 {
 		t.Fatalf("estado %d", estadoDe(despues))
 	}
@@ -205,13 +227,63 @@ func TestPuntajeMinimoNoCambiaSiElMinimoEsOtro(t *testing.T) {
 
 func TestPuntajeMinimoUnFalloNoDetieneAlResto(t *testing.T) {
 	f := escenarioPuntaje()
-	f.falloDetalle[2] = true
 	f.falloGuardar[1] = true
 	res := filtrarPrueba(t, f, solicitudPuntajeMinimo{Aplicar: true, Minimo: 300, Inscripciones: []int{1, 5}})
-	if !reflect.DeepEqual(idsPuntaje(res.NoAdmitidos), []int{5}) || !reflect.DeepEqual(idsPuntaje(res.Errores), []int{2, 1}) {
+	if !reflect.DeepEqual(idsPuntaje(res.NoAdmitidos), []int{5}) || !reflect.DeepEqual(idsPuntaje(res.Errores), []int{1}) {
+		t.Fatalf("%+v", res)
+	}
+	// al repetirlo con el servicio bien, completa lo que faltó y no vuelve a escribir lo hecho
+	f.falloGuardar[1] = false
+	v := filtrarPrueba(t, f, solicitudPuntajeMinimo{})
+	res = filtrarPrueba(t, f, solicitudPuntajeMinimo{Aplicar: true, Minimo: 300, Inscripciones: idsPuntaje(v.NoAdmitidos)})
+	if !reflect.DeepEqual(idsPuntaje(res.NoAdmitidos), []int{1}) || len(f.escrituras) != 2 {
 		t.Fatalf("%+v", res)
 	}
 }
+
+func TestPuntajeMinimoSinComprobacion(t *testing.T) {
+	f := escenarioPuntaje()
+	f.falloComprobar = true
+	res := filtrarPrueba(t, f, solicitudPuntajeMinimo{Aplicar: true, Minimo: 300, Inscripciones: []int{1}})
+	if len(res.NoAdmitidos) != 0 || len(res.Errores) != 1 || res.Errores[0].Detalle != errorComprobar {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestPuntajeMinimoConMilInscritos(t *testing.T) {
+	f := escenarioPuntaje()
+	f.orden, f.inscripciones, f.detalles = nil, map[int]map[string]interface{}{}, map[int][]map[string]interface{}{}
+	var vistas []int
+	for id := 1; id <= 1000; id++ {
+		f.inscripciones[id] = inscripcionPuntaje(id, 5, "NUEPRE")
+		f.orden = append(f.orden, id)
+		f.detalles[id] = []map[string]interface{}{icfes(id, `{"global":100}`)}
+		vistas = append(vistas, id)
+	}
+	res := filtrarPrueba(t, f, solicitudPuntajeMinimo{Aplicar: true, Minimo: 300, Inscripciones: vistas})
+	if len(res.NoAdmitidos) != 1000 || f.consultas != 1 || len(f.escrituras) != 1000 {
+		t.Fatalf("no admitidos %d, consultas de evaluaciones %d", len(res.NoAdmitidos), f.consultas)
+	}
+}
+
+func TestNombresEnBloques(t *testing.T) {
+	var tamanos []int
+	ids := make([]int, 250)
+	for i := range ids {
+		ids[i] = i + 1
+	}
+	res, err := personasPorBloques(personasFunc(func(b []int) (map[int]personaListado, error) {
+		tamanos = append(tamanos, len(b))
+		return escenarioPuntaje().Personas(b)
+	}), ids)
+	if err != nil || len(res) != 250 || !reflect.DeepEqual(tamanos, []int{100, 100, 50}) {
+		t.Fatal(err, len(res), tamanos)
+	}
+}
+
+type personasFunc func([]int) (map[int]personaListado, error)
+
+func (f personasFunc) Personas(ids []int) (map[int]personaListado, error) { return f(ids) }
 
 func TestPuntajeMinimoAvisaSiCambiaElTipoDeCupo(t *testing.T) {
 	f := escenarioPuntaje()

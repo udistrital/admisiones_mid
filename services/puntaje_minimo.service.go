@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/astaxie/beego/logs"
 	"github.com/udistrital/utils_oas/requestresponse"
@@ -33,8 +34,9 @@ const (
 	pendienteIlegible      = "global_ilegible"
 	omitidoNoRevisado      = "no_estaba_en_la_vista_previa"
 	omitidoCambio          = "cambio_desde_la_vista_previa"
-	errorLecturaEvaluacion = "no_se_pudo_leer_la_evaluacion"
 	errorGuardar           = "no_se_pudo_guardar"
+	errorComprobar         = "no_se_pudo_comprobar"
+	errorCupo              = "cambio_el_tipo_de_cupo"
 )
 
 // AspirantePuntaje es una inscripción dentro del resultado del filtro.
@@ -70,12 +72,11 @@ type solicitudPuntajeMinimo struct {
 }
 
 type clientesPuntajeMinimo interface {
+	escrituraInscripciones
+	consultaPersonas
 	RequisitosPrograma(periodo, programa int) ([]map[string]interface{}, error)
 	Inscritos(periodo, programa int) ([]map[string]interface{}, error)
-	DetallesIcfes(inscripcion int) ([]map[string]interface{}, error)
-	Inscripcion(id int) (map[string]interface{}, error)
-	GuardarInscripcion(id int, cuerpo map[string]interface{}) error
-	Personas(ids []int) (map[int]personaListado, error)
+	DetallesIcfes(periodo, programa int) ([]map[string]interface{}, error)
 }
 
 // PutAspirantePuntajeMinimo es el servicio detrás de PUT /v1/admision/puntaje-minimo.
@@ -89,7 +90,7 @@ func PutAspirantePuntajeMinimo(data []byte) requestresponse.APIResponse {
 	if errPeriodo != nil || errPrograma != nil || periodo <= 0 || programa <= 0 {
 		return requestresponse.APIResponseDTO(false, 400, nil, "periodo y proyecto son obligatorios")
 	}
-	res, err := filtrarPorPuntajeMinimo(periodo, programa, s, nuevosClientesPuntajeMinimo(leerConfiguracionCargueSnp()))
+	res, err := filtrarPorPuntajeMinimo(periodo, programa, s, nuevosClientesPuntajeMinimo(configPuntajeMinimo()))
 	if err != nil {
 		return respuesta502(err, "No se pudo aplicar el puntaje mínimo: "+err.Error()+".")
 	}
@@ -178,6 +179,16 @@ func filtrarPorPuntajeMinimo(periodo, programa int, s solicitudPuntajeMinimo, cl
 		return res, err
 	}
 
+	detalles, err := cli.DetallesIcfes(periodo, programa)
+	if err != nil {
+		return res, err
+	}
+	detallesDe := map[string][]map[string]interface{}{}
+	for _, d := range detalles {
+		clave := idDeRelacion(d["InscripcionId"])
+		detallesDe[clave] = append(detallesDe[clave], d)
+	}
+
 	var bajoElMinimo []AspirantePuntaje
 	for _, inscripcion := range inscritos {
 		if !esNuevoPregradoInscrito(inscripcion) {
@@ -190,14 +201,7 @@ func filtrarPorPuntajeMinimo(periodo, programa int, s solicitudPuntajeMinimo, cl
 		}
 		res.Revisados++
 		a := AspirantePuntaje{InscripcionId: id, PersonaId: persona}
-		detalles, err := cli.DetallesIcfes(id)
-		if err != nil {
-			logs.Error("puntaje mínimo: no se pudo leer la evaluación de la inscripción", id, err)
-			a.Detalle = errorLecturaEvaluacion
-			res.Errores = append(res.Errores, a)
-			continue
-		}
-		global, crudo, pendiente := leerGlobal(detalles)
+		global, crudo, pendiente := leerGlobal(detallesDe[strconv.Itoa(id)])
 		a.Global = crudo
 		switch {
 		case pendiente != "":
@@ -214,19 +218,21 @@ func filtrarPorPuntajeMinimo(periodo, programa int, s solicitudPuntajeMinimo, cl
 		res.NoAdmitidos = append(res.NoAdmitidos, bajoElMinimo...)
 	} else {
 		res.Aplicado = true
-		aplicarNoAdmitidos(&res, bajoElMinimo, s.Inscripciones, cli)
+		aplicarNoAdmitidos(periodo, programa, &res, bajoElMinimo, s.Inscripciones, cli)
 	}
 	ponerNombres(&res, cli)
 	return res, nil
 }
 
 // aplicarNoAdmitidos cambia solo a quienes se mostraron en la vista previa y siguen por debajo del mínimo en Inscrito.
-func aplicarNoAdmitidos(res *ResultadoPuntajeMinimo, bajoElMinimo []AspirantePuntaje, revisadas []int, cli clientesPuntajeMinimo) {
+func aplicarNoAdmitidos(periodo, programa int, res *ResultadoPuntajeMinimo, bajoElMinimo []AspirantePuntaje, revisadas []int, cli clientesPuntajeMinimo) {
 	vistas := map[int]bool{}
 	for _, id := range revisadas {
 		vistas[id] = true
 	}
 	candidatas := map[int]bool{}
+	var porCambiar []AspirantePuntaje
+	var ids []int
 	for _, a := range bajoElMinimo {
 		candidatas[a.InscripcionId] = true
 		if !vistas[a.InscripcionId] {
@@ -234,18 +240,27 @@ func aplicarNoAdmitidos(res *ResultadoPuntajeMinimo, bajoElMinimo []AspirantePun
 			res.Omitidos = append(res.Omitidos, a)
 			continue
 		}
-		cambiado, err := pasarANoAdmitido(a.InscripcionId, cli)
-		switch {
-		case err != nil:
-			logs.Error("puntaje mínimo: no se pudo cambiar el estado de la inscripción", a.InscripcionId, err)
-			a.Detalle = errorGuardar
-			res.Errores = append(res.Errores, a)
-		case !cambiado:
+		porCambiar = append(porCambiar, a)
+		ids = append(ids, a.InscripcionId)
+	}
+	resultados := cambiarInscripciones(periodo, programa, ids, cli, planNoAdmitido)
+	for i, a := range porCambiar {
+		switch resultados[i] {
+		case cambioHecho:
+			res.NoAdmitidos = append(res.NoAdmitidos, a)
+			continue
+		case cambioOmitido:
 			a.Detalle = omitidoCambio
 			res.Omitidos = append(res.Omitidos, a)
+			continue
+		case cambioDudoso:
+			a.Detalle = errorComprobar
+		case cambioAlteroDe:
+			a.Detalle = errorCupo
 		default:
-			res.NoAdmitidos = append(res.NoAdmitidos, a)
+			a.Detalle = errorGuardar
 		}
+		res.Errores = append(res.Errores, a)
 	}
 	for _, id := range revisadas {
 		if !candidatas[id] {
@@ -254,35 +269,13 @@ func aplicarNoAdmitidos(res *ResultadoPuntajeMinimo, bajoElMinimo []AspirantePun
 	}
 }
 
-// pasarANoAdmitido lee la inscripción, cambia solo el estado y la guarda. Devuelve false sin escribir si ya no está
-// activa en Inscrito, y error si después de guardar no quedó como debía.
-func pasarANoAdmitido(id int, cli clientesPuntajeMinimo) (bool, error) {
-	antes, err := cli.Inscripcion(id)
-	if err != nil {
-		return false, err
-	}
+// planNoAdmitido cambia solo el estado, y solo si sigue activa en Inscrito.
+func planNoAdmitido(_ int, antes map[string]interface{}) (map[string]interface{}, func(map[string]interface{}) bool, bool) {
 	if antes["Activo"] != true || estadoDe(antes) != estadoInscrito {
-		return false, nil
+		return nil, nil, false
 	}
-	cuerpo := map[string]interface{}{}
-	for k, v := range antes {
-		cuerpo[k] = v
-	}
-	cuerpo["EstadoInscripcionId"] = map[string]interface{}{"Id": estadoNoAdmitido}
-	if err := cli.GuardarInscripcion(id, cuerpo); err != nil {
-		return false, err
-	}
-	despues, err := cli.Inscripcion(id)
-	if err != nil {
-		return false, fmt.Errorf("se envió el cambio pero no se pudo comprobar: %w", err)
-	}
-	if estadoDe(despues) != estadoNoAdmitido {
-		return false, fmt.Errorf("el estado no quedó guardado")
-	}
-	if fmt.Sprint(despues["TipoCupo"]) != fmt.Sprint(antes["TipoCupo"]) {
-		return false, fmt.Errorf("el estado cambió pero también el tipo de cupo: %v a %v", antes["TipoCupo"], despues["TipoCupo"])
-	}
-	return true, nil
+	quedo := func(g map[string]interface{}) bool { return estadoDe(g) == estadoNoAdmitido }
+	return map[string]interface{}{"EstadoInscripcionId": map[string]interface{}{"Id": estadoNoAdmitido}}, quedo, true
 }
 
 // ponerNombres completa nombre y documento de los listados; si terceros falla, salen sin ellos.
@@ -296,7 +289,7 @@ func ponerNombres(res *ResultadoPuntajeMinimo, cli clientesPuntajeMinimo) {
 			}
 		}
 	}
-	personas, err := cli.Personas(ids)
+	personas, err := personasPorBloques(cli, ids)
 	if err != nil {
 		logs.Error("puntaje mínimo: no se pudieron consultar los nombres", err)
 		return
@@ -314,7 +307,14 @@ func ponerNombres(res *ResultadoPuntajeMinimo, cli clientesPuntajeMinimo) {
 
 type clientesHTTPPuntajeMinimo struct{ *clientesHTTPListadoSnp }
 
-func nuevosClientesPuntajeMinimo(cfg configCargueSnp) clientesPuntajeMinimo {
+// configPuntajeMinimo da más tiempo por petición que el cargue SNP: aquí una consulta trae todo el programa.
+func configPuntajeMinimo() configCargueSnp {
+	cfg := leerConfiguracionCargueSnp()
+	cfg.TimeoutPeticion = 60 * time.Second
+	return cfg
+}
+
+func nuevosClientesPuntajeMinimo(cfg configCargueSnp) *clientesHTTPPuntajeMinimo {
 	return &clientesHTTPPuntajeMinimo{nuevosClientesListadoSnp(cfg).(*clientesHTTPListadoSnp)}
 }
 
@@ -331,8 +331,21 @@ func (c *clientesHTTPPuntajeMinimo) Inscritos(periodo, programa int) ([]map[stri
 	return c.lista(c.inscripcion + consultaInscritosPregrado(periodo, programa))
 }
 
-func (c *clientesHTTPPuntajeMinimo) DetallesIcfes(inscripcion int) ([]map[string]interface{}, error) {
-	return c.lista(fmt.Sprintf("%sdetalle_evaluacion?query=Activo:true,RequisitoProgramaAcademicoId.RequisitoId.CodigoAbreviacion:ICFES,InscripcionId:%d&limit=0", c.evaluacion, inscripcion))
+func consultaDetallesPrograma(periodo, programa int) string {
+	return fmt.Sprintf("detalle_evaluacion?query=Activo:true,RequisitoProgramaAcademicoId.ProgramaAcademicoId:%d,RequisitoProgramaAcademicoId.PeriodoId:%d&limit=0", programa, periodo)
+}
+
+func (c *clientesHTTPPuntajeMinimo) Detalles(periodo, programa int) ([]map[string]interface{}, error) {
+	return c.lista(c.evaluacion + consultaDetallesPrograma(periodo, programa))
+}
+
+func (c *clientesHTTPPuntajeMinimo) DetallesIcfes(periodo, programa int) ([]map[string]interface{}, error) {
+	return c.lista(c.evaluacion + strings.Replace(consultaDetallesPrograma(periodo, programa), "Activo:true,",
+		"Activo:true,RequisitoProgramaAcademicoId.RequisitoId.CodigoAbreviacion:ICFES,", 1))
+}
+
+func (c *clientesHTTPPuntajeMinimo) InscripcionesPrograma(periodo, programa int) ([]map[string]interface{}, error) {
+	return c.lista(fmt.Sprintf("%sinscripcion?query=Activo:true,PeriodoId:%d,ProgramaAcademicoId:%d&limit=0", c.inscripcion, periodo, programa))
 }
 
 func (c *clientesHTTPPuntajeMinimo) Inscripcion(id int) (map[string]interface{}, error) {

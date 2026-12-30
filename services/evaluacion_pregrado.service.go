@@ -29,7 +29,7 @@ func aspirantesPregrado(periodo, programa int, cli clientesPuntajeMinimo) ([]map
 			ids = append(ids, id)
 		}
 	}
-	personas, err := cli.Personas(ids)
+	personas, err := personasPorBloques(cli, ids)
 	if err != nil {
 		logs.Error("lista de evaluación de pregrado sin nombres:", err)
 		personas = map[int]personaListado{}
