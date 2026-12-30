@@ -745,7 +745,7 @@
                 "tags": [
                     "admision"
                 ],
-                "description": "Se actualiza el estado de inscripción de los aspirantes que no cumplan con el puntaje mínimo de un proyecto",
+                "description": "Filtro de puntaje mínimo de pregrado. Sin \"aplicar\" devuelve la vista previa sin escribir; con \"aplicar\" pasa a No admitido a los inscritos de la vista previa cuyo puntaje global sea menor que el mínimo del criterio del examen de Estado.",
                 "operationId": "AdmisionController.PutAspirantePuntajeMinimo",
                 "parameters": [
                     {

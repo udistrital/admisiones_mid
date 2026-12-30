@@ -64,7 +64,7 @@ func (c *AdmisionController) PutNotaFinalAspirantes() {
 
 // PutAspirantePuntajeMinimo ...
 // @Title PutAspirantePuntajeMinimo
-// @Description Se actualiza el estado de inscripción de los aspirantes que no cumplan con el puntaje mínimo de un proyecto
+// @Description Filtro de puntaje mínimo de pregrado. Sin "aplicar" devuelve la vista previa sin escribir; con "aplicar" pasa a No admitido a los inscritos de la vista previa cuyo puntaje global sea menor que el mínimo del criterio del examen de Estado.
 // @Param   body        body    {}  true        "body actualizar aspirantes"
 // @Success 200 {}
 // @Failure 403 body is empty
