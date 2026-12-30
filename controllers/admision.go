@@ -64,7 +64,7 @@ func (c *AdmisionController) PutNotaFinalAspirantes() {
 
 // PutAspirantePuntajeMinimo ...
 // @Title PutAspirantePuntajeMinimo
-// @Description Se actualiza el estado de inscripción de los aspirantes que no cumplan con el puntaje mínimo de un proyecto
+// @Description Filtro de puntaje mínimo de pregrado. Sin "aplicar" devuelve la vista previa sin escribir; con "aplicar" pasa a No admitido a los inscritos de la vista previa cuyo puntaje global sea menor que el mínimo del criterio del examen de Estado.
 // @Param   body        body    {}  true        "body actualizar aspirantes"
 // @Success 200 {}
 // @Failure 403 body is empty
@@ -165,7 +165,7 @@ func (c *AdmisionController) GetListadoSnpPregrado() {
 		c.Ctx.Output.SetStatus(400)
 		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
 	} else {
-		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento, busqueda)
+		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento, busqueda, c.Ctx.Input.Header("Authorization"))
 		c.Ctx.Output.SetStatus(respuesta.Status)
 		c.Data["json"] = respuesta
 	}
@@ -193,7 +193,7 @@ func (c *AdmisionController) GetDescargaSnpPregrado() {
 		c.Ctx.Output.SetStatus(400)
 		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
 	} else {
-		respuesta := services.ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite)
+		respuesta := services.ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite, c.Ctx.Input.Header("Authorization"))
 		c.Ctx.Output.SetStatus(respuesta.Status)
 		c.Data["json"] = respuesta
 	}

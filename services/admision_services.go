@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1213,140 +1212,6 @@ func Criterio(data []byte) (APIResponseDTO requestresponse.APIResponse) {
 	return APIResponseDTO
 }
 
-func CalcularPuntajeFinalDeAspirantes(data []byte) (APIResponseDTO requestresponse.APIResponse) {
-
-	var Evaluacion map[string]interface{}
-	var Inscripcion = &[]map[string]interface{}{}
-	var DetalleEvaluacion = &[]map[string]interface{}{}
-	var respuesta []map[string]interface{}
-	var requisitoProgramaAcademicoResponse []map[string]interface{}
-	var criteriosRequeridos []map[string]interface{}
-
-	// Decodificar JSON
-	if err := json.Unmarshal(data, &Evaluacion); err != nil {
-		return requestresponse.APIResponseDTO(false, 400, nil, "Error al decodificar JSON")
-	}
-
-	if Evaluacion == nil || fmt.Sprintf("%v", Evaluacion) == "map[]" {
-		return requestresponse.APIResponseDTO(false, 400, nil, "No data found")
-	}
-
-	personaIds := Evaluacion["IdPersona"].([]interface{})              // terceroID
-	PeriodoId := fmt.Sprintf("%v", Evaluacion["IdPeriodo"])            // Periodo
-	ProgramaAcademicoId := fmt.Sprintf("%v", Evaluacion["IdPrograma"]) // Programa Academico
-
-	// consultar los criteriosRequerido en la evaluacion (periodoAcademico, nivel, periodo)
-
-	errCriteriosRequeridos := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"requisito_programa_academico?query=ProgramaAcademicoId:"+ProgramaAcademicoId+",PeriodoId:"+PeriodoId+"&limit=0", &requisitoProgramaAcademicoResponse)
-	if errCriteriosRequeridos != nil {
-		return requestresponse.APIResponseDTO(false, 400, errCriteriosRequeridos, "Error al obtener criteriosRequeridos")
-	}
-	if requisitoProgramaAcademicoResponse == nil && fmt.Sprintf("%v", requisitoProgramaAcademicoResponse) == "map[]" {
-		return requestresponse.APIResponseDTO(true, 200, nil, "Aun no se han asignado criterios")
-	}
-	var sumaCriterios float64 = 0
-	for _, requisito := range requisitoProgramaAcademicoResponse {
-		if requisito["Activo"] == true {
-			porcentaje := requisito["PorcentajeGeneral"].(float64)
-			sumaCriterios += porcentaje
-			// Un criterio sin peso no aporta al ponderado: no se exige su evaluación.
-			if porcentaje > 0 {
-				criteriosRequeridos = append(criteriosRequeridos, requisito["RequisitoId"].(map[string]interface{}))
-			}
-		}
-	}
-
-	// Verificar si los criterios predefinidos son validos, osea si la suma de todos los criterios suman 100%
-	if sumaCriterios != 100 {
-		return requestresponse.APIResponseDTO(false, 400, nil, "La suma de los criterios no es igual a 100%")
-	}
-
-	// Recorrer el arreglo de personas
-	for i := 0; i < len(personaIds); i++ {
-		personaId := fmt.Sprintf("%v", personaIds[i].(map[string]interface{})["Id"])
-
-		// consulta la inscripcion por persona, periodo y programa academico
-		errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=PersonaId:"+personaId+",PeriodoId:"+PeriodoId+",ProgramaAcademicoId:"+ProgramaAcademicoId, Inscripcion)
-		if errInscripcion != nil {
-			return requestresponse.APIResponseDTO(false, 400, nil, "Error al obtener inscripcion")
-		}
-
-		if Inscripcion == nil && fmt.Sprintf("%v", (*Inscripcion)[0]) == "map[]" {
-			return requestresponse.APIResponseDTO(false, 404, nil, "No data found en inscripcion")
-		}
-
-		inscripcionId := fmt.Sprintf("%v", (*Inscripcion)[0]["Id"])
-
-		// Consulta los detalles de evaluacion por inscripcion, programa academico y periodo []evaluaciones
-		// lista nueva por persona: decodificar sobre la anterior puede conservar sus datos
-		DetalleEvaluacion = &[]map[string]interface{}{}
-		errDetalleEvaluacion := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=InscripcionId:"+inscripcionId+",RequisitoProgramaAcademicoId__ProgramaAcademicoId:"+ProgramaAcademicoId+",RequisitoProgramaAcademicoId__PeriodoId:"+PeriodoId+",Activo:true&limit=0", &DetalleEvaluacion)
-
-		if errDetalleEvaluacion != nil {
-			return requestresponse.APIResponseDTO(false, 400, nil, "Error al obtener detalle_evaluacion")
-		}
-
-		// cuenta un detalle por requisito del programa, y solo de requisitos activos
-		detalles := detallesDeRequisitosActivos(detallesVigentes(*DetalleEvaluacion), requisitoProgramaAcademicoResponse)
-		if len(detalles) == 0 {
-			continue
-		}
-
-		criteriosValidos := true
-		for _, criterio := range criteriosRequeridos {
-			existe := false
-			for _, detalle := range detalles {
-				if fmt.Sprintf("%v", detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Id"]) == fmt.Sprintf("%v", criterio["Id"]) {
-					existe = true
-					break
-				}
-			}
-			if !existe {
-				criteriosValidos = false
-			}
-		}
-
-		// Verificar si todos los criterios se cumplieron
-		if !criteriosValidos {
-			continue
-		}
-
-		// calcula la nota final
-		NotaFinal := sumarNotaRequisito(detalles)
-		(*Inscripcion)[0]["NotaFinal"] = NotaFinal
-
-		var inscripcionPut map[string]interface{}
-		errInscripcionPut := request.SendJson(beego.AppConfig.String("InscripcionService")+"inscripcion/"+inscripcionId, "PUT", &inscripcionPut, (*Inscripcion)[0])
-		if errInscripcionPut != nil {
-			respuesta = append(respuesta, map[string]interface{}{
-				"IdPersona":     personaId,
-				"IdInscripcion": inscripcionId,
-				"error":         errInscripcionPut,
-			})
-			continue
-		}
-
-		if inscripcionPut == nil && fmt.Sprintf("%v", inscripcionPut) == "map[]" {
-			respuesta = append(respuesta, map[string]interface{}{
-				"IdPersona":     personaId,
-				"IdInscripcion": inscripcionId,
-				"error":         "No data found",
-			})
-			continue
-		}
-
-		imprimirMapa(inscripcionPut, "INSCRIPCION ACTUALIZADA")
-
-		respuesta = append(respuesta, map[string]interface{}{
-			"IdPersona":     personaId,
-			"IdInscripcion": inscripcionId,
-			"NotaFinal":     NotaFinal,
-		})
-	}
-
-	return requestresponse.APIResponseDTO(true, 200, respuesta)
-}
-
 func solicitudTercerosGetEvApspirantes(Inscripcion *map[string]interface{}, Terceros *map[string]interface{}) error {
 	TerceroId := fmt.Sprintf("%v", (*Inscripcion)["PersonaId"])
 	errTerceros := request.GetJson(beego.AppConfig.String("TercerosService")+"tercero/"+TerceroId, Terceros)
@@ -2343,6 +2208,8 @@ func RegistrarEvaluaciones(data []byte) (APIResponseDTO requestresponse.APIRespo
 			continue
 		}
 
+		ponerGlobalAnterior(AspirantesData[i].(map[string]interface{}), evaluacionesPreviasPorInscripcion[fmt.Sprintf("%v", inscripcion["Id"])])
+
 		if len(porcentajeEspecificoJSON) > 0 {
 			ponderado, detalleCalificacion = calcularPonderadoConSubcriterios(porcentajeGeneral, porcentajeEspecificoJSON, AspirantesData[i].(map[string]interface{}), esNecesariaLaAsistenciaEnElRequisito)
 		} else {
@@ -2736,6 +2603,18 @@ func ListaAspirantes(idPeriodo int64, idProyecto int64, tipoLista int64) (APIRes
 		}
 	}
 
+	if !ExistError && tipoLista == listaEvaluacionPregrado {
+		filas, err := aspirantesPregrado(int(idPeriodo), int(idProyecto), nuevosClientesPuntajeMinimo(leerConfiguracionCargueSnp()))
+		if err != nil {
+			return respuesta502(err, "No se pudo consultar los aspirantes de pregrado.")
+		}
+		listado = filas
+		if len(listado) > 0 {
+			return requestresponse.APIResponseDTO(true, 200, listado)
+		}
+		return requestresponse.APIResponseDTO(false, 404, nil, "No data found")
+	}
+
 	if !ExistError {
 		ManejoCasosGetLista(params[tipo_lista].valor, params[id_periodo].valor, params[id_proyecto].valor, &listado)
 
@@ -2877,196 +2756,6 @@ func GetAspirantesDeProyectosActivos(idNiv string, idPer string, tipoLista strin
 	return proyectosArrMap, nil
 }
 
-func PutAspirantePuntajeMinimo(data []byte) (APIResponseDTO requestresponse.APIResponse) {
-	var resultado []map[string]interface{}
-	var errorGetAll bool
-	var informacion map[string]interface{}
-
-	if err := json.Unmarshal(data, &informacion); err == nil {
-		id_periodo := informacion["periodo"].(string)
-		id_programa := informacion["proyecto"].(string)
-
-		// SE RECUPERA EL PUNTAJE MÍNIMO DEL PROYECTO EN UN PERIODO ESPECIFICO
-		if resPuntajeMinimo, err := RecuperarRequisitoPuntajeMinimo(id_periodo, id_programa); err == nil {
-			var inscripciones []map[string]interface{}
-			var jsonPorcentaje map[string]interface{}
-			requisitoPuntaje := resPuntajeMinimo[0]
-			porcentaje := requisitoPuntaje["PorcentajeEspecifico"].(string)
-			err := json.Unmarshal([]byte(porcentaje), &jsonPorcentaje)
-			if err != nil {
-				errorGetAll = true
-				return requestresponse.APIResponseDTO(false, 500, "Error en json: "+err.Error())
-			}
-			puntaje := jsonPorcentaje["puntaje"].(float64)
-
-			// SE RECUPERAN LAS INSCRIPCIONES DEL PROYECTO EN EL PERIODO CONSULTADO
-			if resInscripcion, err := RecuperarInscripciones(id_periodo, id_programa); err == nil {
-				inscripciones = resInscripcion
-			} else {
-				errorGetAll = true
-				APIResponseDTO = requestresponse.APIResponseDTO(false, 400, nil, err)
-				return APIResponseDTO
-			}
-
-			// POR CADA INSCRIPCIÓN SE RECUPERA EL DETALLE DE EVALUACIÓN DEL ICFES
-			for _, inscripcion := range inscripciones {
-				var jsonCalificacion map[string]interface{}
-				id := inscripcion["Id"].(float64)
-
-				estadoInscripcion := inscripcion["EstadoInscripcionId"].(map[string]interface{})
-				if estadoInscripcion["CodigoAbreviacion"] == "NOADM" {
-					continue
-				}
-
-				if resDetalleEvaluacion, err := RecuperarDetallesEvaluacion(fmt.Sprintf("%.f", id)); err == nil {
-					detalleEvaluacion := resDetalleEvaluacion[0]
-					calificacion := detalleEvaluacion["DetalleCalificacion"].(string)
-
-					err := json.Unmarshal([]byte(calificacion), &jsonCalificacion)
-					if err != nil {
-						errorGetAll = true
-						return requestresponse.APIResponseDTO(false, 500, "Error en json: "+err.Error())
-					}
-
-					global := jsonCalificacion["global"].(string)
-					puntajeIcfes, _ := strconv.ParseFloat(global, 64)
-					//fmt.Println(reflect.TypeOf(calificacion))
-
-					if puntajeIcfes < puntaje {
-						if tipoInscripcion, ok := inscripcion["TipoInscripcionId"].(map[string]interface{}); ok {
-							infoInscripcion := GenerarCuerpoActualizacionEstadoInscripcion(4, inscripcion, tipoInscripcion)
-
-							if resInsc, errInsc := ActualizarInscripcion(infoInscripcion, id); errInsc == nil {
-								resultado = append(resultado, resInsc)
-							} else {
-								errorGetAll = true
-								APIResponseDTO = requestresponse.APIResponseDTO(false, 400, nil, errInsc)
-							}
-						}
-					}
-
-				} else {
-					errorGetAll = true
-					APIResponseDTO = requestresponse.APIResponseDTO(false, 400, nil, err)
-					return APIResponseDTO
-				}
-			}
-		} else {
-			errorGetAll = true
-			APIResponseDTO = requestresponse.APIResponseDTO(false, 400, nil, err)
-			return APIResponseDTO
-		}
-	} else {
-		errorGetAll = true
-		APIResponseDTO = requestresponse.APIResponseDTO(false, 404, nil, err.Error())
-		return APIResponseDTO
-	}
-
-	if !errorGetAll {
-		APIResponseDTO = requestresponse.APIResponseDTO(true, 200, resultado)
-		return APIResponseDTO
-	}
-	return APIResponseDTO
-}
-
-func RecuperarRequisitoPuntajeMinimo(id_periodo string, id_programa string) ([]map[string]interface{}, error) {
-	var resultadoRequisitoPrograma []map[string]interface{}
-
-	errRequisitoPrograma := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"requisito_programa_academico?query=Activo:true,RequisitoId.CodigoAbreviacion:PICFESMIN,ProgramaAcademicoId:"+id_programa+",PeriodoId:"+id_periodo+"&sortby=Id&order=asc&limit=0", &resultadoRequisitoPrograma)
-	if errRequisitoPrograma == nil && fmt.Sprintf("%v", resultadoRequisitoPrograma[0]["System"]) != "map[]" {
-		if resultadoRequisitoPrograma[0]["Status"] != 404 && resultadoRequisitoPrograma[0]["Id"] != nil {
-			return resultadoRequisitoPrograma, nil
-		} else {
-			if resultadoRequisitoPrograma[0]["Message"] == "Not found resource" {
-				return nil, fmt.Errorf("Not found resource")
-			} else {
-				return nil, fmt.Errorf("Not found resource")
-			}
-		}
-	} else {
-		return nil, errRequisitoPrograma
-	}
-}
-
-func RecuperarInscripciones(idPeriodo string, idprograma string) ([]map[string]interface{}, error) {
-	var resultadoInscripcion []map[string]interface{}
-
-	errInscripcion := request.GetJson(beego.AppConfig.String("InscripcionService")+"inscripcion?query=Activo:true,PeriodoId:"+idPeriodo+",ProgramaAcademicoId:"+idprograma+"&sortby=Id&order=asc&limit=0", &resultadoInscripcion)
-	if errInscripcion == nil && fmt.Sprintf("%v", resultadoInscripcion[0]["System"]) != "map[]" {
-		if resultadoInscripcion[0]["Status"] != 404 && resultadoInscripcion[0]["Id"] != nil {
-			return resultadoInscripcion, nil
-		} else {
-			if resultadoInscripcion[0]["Message"] == "Not found resource" {
-				return nil, fmt.Errorf("Not found resource")
-			} else {
-				return nil, fmt.Errorf("Not found resource")
-			}
-		}
-	} else {
-		return nil, errInscripcion
-	}
-}
-
-func RecuperarDetallesEvaluacion(inscripcion_id string) ([]map[string]interface{}, error) {
-	var resultadoDetalles []map[string]interface{}
-
-	errDetalles := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+"detalle_evaluacion?query=Activo:true,RequisitoProgramaAcademicoId.RequisitoId.CodigoAbreviacion:ICFES,InscripcionId:"+inscripcion_id+"&sortby=Id&order=asc&limit=0", &resultadoDetalles)
-	if errDetalles == nil && fmt.Sprintf("%v", resultadoDetalles[0]["System"]) != "map[]" {
-		if resultadoDetalles[0]["Status"] != 404 && resultadoDetalles[0]["Id"] != nil {
-			// el que llama toma el primero: se deja el vigente de Id mayor
-			vigentes := detallesVigentes(resultadoDetalles)
-			if len(vigentes) == 0 {
-				return nil, fmt.Errorf("Not found resource")
-			}
-			sort.Slice(vigentes, func(a, b int) bool { return vigentes[a]["Id"].(float64) > vigentes[b]["Id"].(float64) })
-			return vigentes, nil
-		} else {
-			if resultadoDetalles[0]["Message"] == "Not found resource" {
-				return nil, fmt.Errorf("Not found resource")
-			} else {
-				return nil, fmt.Errorf("Not found resource")
-			}
-		}
-	} else {
-		return nil, errDetalles
-	}
-}
-
-func GenerarCuerpoActualizacionEstadoInscripcion(nuevoEstado int, inscripcion map[string]interface{}, tipoInscripcion map[string]interface{}) map[string]interface{} {
-	InfoEstadoInscripcionId := map[string]interface{}{
-		"Id": nuevoEstado,
-	}
-	InfoTipoInscripcionId := map[string]interface{}{
-		"Id": tipoInscripcion["Id"],
-	}
-	bodyInscripcion := map[string]interface{}{
-		"PersonaId":           inscripcion["PersonaId"],
-		"ProgramaAcademicoId": inscripcion["ProgramaAcademicoId"],
-		"ReciboInscripcion":   inscripcion["ReciboInscripcion"],
-		"PeriodoId":           inscripcion["PeriodoId"],
-		"EnfasisId":           inscripcion["EnfasisId"],
-		"AceptaTerminos":      inscripcion["AceptaTerminos"],
-		"FechaAceptaTerminos": inscripcion["FechaAceptaTerminos"],
-		"Activo":              true,
-		"EstadoInscripcionId": InfoEstadoInscripcionId,
-		"TipoInscripcionId":   InfoTipoInscripcionId,
-		"NotaFinal":           inscripcion["NotaFinal"],
-		"Credencial":          inscripcion["Credencial"],
-		"Opcion":              inscripcion["Opcion"],
-	}
-	return bodyInscripcion
-}
-
-func ActualizarInscripcion(infoComp map[string]interface{}, id float64) (map[string]interface{}, error) {
-	var resp map[string]interface{}
-	errPutInfoComp := request.SendJson(beego.AppConfig.String("InscripcionService")+"inscripcion/"+fmt.Sprintf("%.f", id), "PUT", &resp, infoComp)
-	if errPutInfoComp == nil && resp["Status"] != "404" && resp["Status"] != "400" {
-		return resp, nil
-	} else {
-		return resp, errPutInfoComp
-	}
-}
-
 func contains(slice []float64, item float64) bool {
 	for _, v := range slice {
 		if v == item {
@@ -3083,6 +2772,10 @@ func ConsultarEvaluacionDeAspirantes(periodoId int64, proyectoId int64, nivelId 
 		// evaluacionesReponse []map[string]interface{}
 		response []map[string]interface{}
 	)
+
+	if nivelId == nivelPregrado {
+		return evaluadosPregrado(int(periodoId), int(proyectoId), nuevosClientesPuntajeMinimo(configPuntajeMinimo())), nil
+	}
 
 	// 1. Consultar los aspirantes
 
