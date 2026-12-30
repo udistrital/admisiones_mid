@@ -2826,45 +2826,35 @@ func ConsultarEvaluacionDeAspirantes(periodoId int64, proyectoId int64, nivelId 
 		notaFinal = inscripcion[0]["NotaFinal"].(float64)
 
 		// Consulta los detalles de evaluacion por inscripcion, programa academico y periodo []evaluaciones
-		var DetalleEvaluacion = &[]map[string]interface{}{}
+		// Sin evaluaciones el CRUD responde null: debe quedar una lista vacía, no un puntero nil
+		var DetalleEvaluacion []map[string]interface{}
 		errDetalleEvaluacion := request.GetJson(beego.AppConfig.String("EvaluacionInscripcionService")+fmt.Sprintf("detalle_evaluacion?query=InscripcionId:%v,RequisitoProgramaAcademicoId__ProgramaAcademicoId:%v,RequisitoProgramaAcademicoId__PeriodoId:%v,Activo:true&limit=0", inscripcion[0]["Id"].(float64), proyectoId, periodoId), &DetalleEvaluacion)
 		if errDetalleEvaluacion != nil {
 			return requestresponse.APIResponseDTO(false, 400, nil, "Error al obtener detalle_evaluacion"), nil
 		}
 
-		vigentes := detallesVigentes(*DetalleEvaluacion)
+		vigentes := detallesVigentes(DetalleEvaluacion)
 		var criteriosEvaluados []map[string]interface{}
-		if DetalleEvaluacion != nil && *DetalleEvaluacion != nil {
-			for _, criterio := range criteriosResponse {
-				for _, detalle := range vigentes {
-					if criterio["Id"] == detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["Id"] {
-						asistenciaEsRequerida := detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["RequisitoId"].(map[string]interface{})["Asistencia"]
-
-						if asistenciaEsRequerida == true {
-							detalleCalificacionStr := detalle["DetalleCalificacion"].(string)
-							var detalleCalificacion map[string]interface{}
-							err := json.Unmarshal([]byte(detalleCalificacionStr), &detalleCalificacion)
-							if err != nil {
-								continue
-							}
-							if detalleCalificacion == nil || fmt.Sprintf("%v", detalleCalificacion) == "map[]" {
-								continue
-							}
-							criteriosEvaluados = append(criteriosEvaluados, map[string]interface{}{
-								"criterioId":        criterio["Id"],
-								"NotaRequisito":     detalle["NotaRequisito"].(float64),
-								"porcentajeGeneral": detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["PorcentajeGeneral"].(float64),
-								"asistencia":        detalleCalificacion["asistencia"].(bool),
-							})
-						} else {
-							criteriosEvaluados = append(criteriosEvaluados, map[string]interface{}{
-								"criterioId":        criterio["Id"],
-								"NotaRequisito":     detalle["NotaRequisito"].(float64),
-								"porcentajeGeneral": detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["PorcentajeGeneral"].(float64),
-							})
-						}
-
+		for _, criterio := range criteriosResponse {
+			for _, detalle := range vigentes {
+				if criterio["Id"] == detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})["Id"] {
+					requisitoPrograma := detalle["RequisitoProgramaAcademicoId"].(map[string]interface{})
+					evaluado := map[string]interface{}{
+						"criterioId":        criterio["Id"],
+						"NotaRequisito":     detalle["NotaRequisito"].(float64),
+						"porcentajeGeneral": requisitoPrograma["PorcentajeGeneral"].(float64),
 					}
+					// La asistencia solo se informa si quedó guardada; que falte no quita la nota
+					if requisitoPrograma["RequisitoId"].(map[string]interface{})["Asistencia"] == true {
+						var detalleCalificacion map[string]interface{}
+						texto, _ := detalle["DetalleCalificacion"].(string)
+						if json.Unmarshal([]byte(texto), &detalleCalificacion) == nil {
+							if asistencia, ok := detalleCalificacion["asistencia"].(bool); ok {
+								evaluado["asistencia"] = asistencia
+							}
+						}
+					}
+					criteriosEvaluados = append(criteriosEvaluados, evaluado)
 				}
 			}
 		}
