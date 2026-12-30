@@ -165,7 +165,7 @@ func (c *AdmisionController) GetListadoSnpPregrado() {
 		c.Ctx.Output.SetStatus(400)
 		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
 	} else {
-		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento, busqueda)
+		respuesta := services.ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento, busqueda, c.Ctx.Input.Header("Authorization"))
 		c.Ctx.Output.SetStatus(respuesta.Status)
 		c.Data["json"] = respuesta
 	}
@@ -193,7 +193,7 @@ func (c *AdmisionController) GetDescargaSnpPregrado() {
 		c.Ctx.Output.SetStatus(400)
 		c.Data["json"] = requestresponse.APIResponseDTO(false, 400, nil, "invalid params")
 	} else {
-		respuesta := services.ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite)
+		respuesta := services.ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite, c.Ctx.Input.Header("Authorization"))
 		c.Ctx.Output.SetStatus(respuesta.Status)
 		c.Data["json"] = respuesta
 	}

@@ -4,7 +4,7 @@ package services
 //
 // El archivo es de todo el periodo y de toda la universidad: este servicio ignora facultad y programa. El cliente pide
 // bloques consecutivos (desplazamiento + límite) y arma el archivo con las filas pagadas. Cada bloque verifica el pago
-// de sus filas con una llamada al JBPM por recibo (estadosRecibosJbpmDescarga), con concurrencia limitada, caché y el
+// de sus filas con la consulta de pagos por lote (estadosRecibosDescarga), con caché y el
 // mismo presupuesto de tiempo por llamada que el cargue de la #386. Lo que el presupuesto no alcanza no se devuelve:
 // la respuesta trae solo el tramo inicial de filas resueltas y `Siguiente` indica desde dónde pedir el resto.
 
@@ -45,7 +45,7 @@ func leerConfiguracionDescargaSnp() configDescargaSnp {
 }
 
 // ConsultarDescargaSnpPregrado es el servicio detrás de GET /v1/admision/descarga-snp-pregrado.
-func ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite int) requestresponse.APIResponse {
+func ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite int, autorizacion string) requestresponse.APIResponse {
 	cfgDescarga := leerConfiguracionDescargaSnp()
 	if limite <= 0 {
 		limite = cfgDescarga.LimiteDefecto
@@ -61,7 +61,7 @@ func ConsultarDescargaSnpPregrado(periodo, desplazamiento, limite int) requestre
 	presupuesto := leerConfiguracionCargueSnp().Presupuesto
 	cli := nuevosClientesListadoSnp(leerConfiguracionCargueSnp())
 	pago := func(recibos []string) map[string]string {
-		return estadosRecibosJbpmDescarga(recibos, cfgPago, presupuesto)
+		return estadosRecibosDescarga(recibos, cfgPago, autorizacion, presupuesto)
 	}
 	res, err := construirBloqueDescarga(periodo, desplazamiento, limite, cli, pago)
 	if err != nil {
