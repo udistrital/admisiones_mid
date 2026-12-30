@@ -29,6 +29,7 @@ const (
 	motivoSinMinimo        = "sin_minimo"
 	motivoMinimoFueraRango = "minimo_fuera_de_rango"
 	motivoMinimoCambio     = "minimo_cambio"
+	motivoSinInscritos     = "sin_inscritos"
 	pendienteSinIcfes      = "sin_icfes"
 	pendienteSinGlobal     = "sin_global"
 	pendienteIlegible      = "global_ilegible"
@@ -52,7 +53,7 @@ type AspirantePuntaje struct {
 // ResultadoPuntajeMinimo es la respuesta del filtro, tanto de la vista previa como de la aplicación.
 type ResultadoPuntajeMinimo struct {
 	Aplicado    bool               `json:"Aplicado"`
-	Motivo      string             `json:"Motivo,omitempty"` // por qué no se cambia a nadie
+	Motivos     []string           `json:"Motivos,omitempty"` // por qué no se cambia a nadie
 	Criterios   []string           `json:"Criterios,omitempty"`
 	Minimo      int                `json:"Minimo"`
 	Revisados   int                `json:"Revisados"`
@@ -166,17 +167,27 @@ func filtrarPorPuntajeMinimo(periodo, programa int, s solicitudPuntajeMinimo, cl
 	if err != nil {
 		return res, err
 	}
-	res.Minimo, res.Criterios, res.Motivo = minimoDelPrograma(requisitos)
-	if res.Motivo != "" {
-		return res, nil
+	minimo, criterios, motivo := minimoDelPrograma(requisitos)
+	res.Minimo, res.Criterios = minimo, criterios
+	if motivo != "" {
+		res.Motivos = append(res.Motivos, motivo)
+	} else if s.Aplicar && s.Minimo != res.Minimo {
+		res.Motivos = append(res.Motivos, motivoMinimoCambio)
 	}
-	if s.Aplicar && s.Minimo != res.Minimo {
-		res.Motivo = motivoMinimoCambio
-		return res, nil
-	}
+	// las inscripciones se consultan aunque el mínimo no sirva: se informan todos los motivos a la vez
 	inscritos, err := cli.Inscritos(periodo, programa)
 	if err != nil {
 		return res, err
+	}
+	hayInscritos := false
+	for _, i := range inscritos {
+		hayInscritos = hayInscritos || esNuevoPregradoInscrito(i)
+	}
+	if !hayInscritos {
+		res.Motivos = append(res.Motivos, motivoSinInscritos)
+	}
+	if len(res.Motivos) > 0 {
+		return res, nil
 	}
 
 	detalles, err := cli.DetallesIcfes(periodo, programa)

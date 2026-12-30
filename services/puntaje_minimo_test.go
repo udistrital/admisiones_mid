@@ -220,7 +220,7 @@ func TestPuntajeMinimoRevisaDeNuevoAlAplicar(t *testing.T) {
 func TestPuntajeMinimoNoCambiaSiElMinimoEsOtro(t *testing.T) {
 	f := escenarioPuntaje()
 	res := filtrarPrueba(t, f, solicitudPuntajeMinimo{Aplicar: true, Minimo: 200, Inscripciones: []int{1}})
-	if res.Motivo != motivoMinimoCambio || res.Aplicado || len(f.escrituras) != 0 {
+	if !reflect.DeepEqual(res.Motivos, []string{motivoMinimoCambio}) || res.Aplicado || len(f.escrituras) != 0 {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -317,11 +317,36 @@ func TestPuntajeMinimoMotivos(t *testing.T) {
 		f := escenarioPuntaje()
 		f.requisitos = c.requisitos
 		res := filtrarPrueba(t, f, solicitudPuntajeMinimo{})
-		if res.Motivo != c.motivo {
-			t.Errorf("%s: motivo %q, se esperaba %q", c.nombre, res.Motivo, c.motivo)
+		var motivos []string
+		if c.motivo != "" {
+			motivos = []string{c.motivo}
+		}
+		if !reflect.DeepEqual(res.Motivos, motivos) {
+			t.Errorf("%s: motivos %q, se esperaba %q", c.nombre, res.Motivos, motivos)
 		}
 		if c.motivo != "" && (res.Revisados != 0 || len(res.NoAdmitidos) != 0 || len(f.escrituras) != 0) {
 			t.Errorf("%s: no debía revisar a nadie %+v", c.nombre, res)
+		}
+	}
+}
+
+func TestPuntajeMinimoSinInscritosYConDosMotivos(t *testing.T) {
+	casos := []struct {
+		nombre  string
+		minimo  float64
+		motivos []string
+	}{
+		{"solo sin inscritos", 300, []string{motivoSinInscritos}},
+		{"sin mínimo y sin inscritos", 0, []string{motivoSinMinimo, motivoSinInscritos}},
+		{"fuera de rango y sin inscritos", 501, []string{motivoMinimoFueraRango, motivoSinInscritos}},
+	}
+	for _, c := range casos {
+		f := escenarioPuntaje()
+		f.requisitos = []map[string]interface{}{criterioPuntaje(c.minimo, true, true, true)}
+		f.orden = []int{6, 7, 8} // Admitida, solicitada y posgrado: ninguna es un inscrito de pregrado
+		res := filtrarPrueba(t, f, solicitudPuntajeMinimo{})
+		if !reflect.DeepEqual(res.Motivos, c.motivos) || res.Revisados != 0 || f.consultas != 0 {
+			t.Errorf("%s: %+v", c.nombre, res)
 		}
 	}
 }
