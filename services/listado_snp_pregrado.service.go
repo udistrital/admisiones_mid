@@ -7,15 +7,12 @@ package services
 // filtros de consulta. Todo se pide en bloque: no hay una petición por fila a los CRUD.
 //
 // El estado del pago se verifica solo para las filas de la página devuelta. Esa verificación está aislada en
-// consultaEstadosRecibo: recibe la lista de recibos y devuelve el estado de cada uno. Hoy lo resuelve
-// estadosRecibosJbpm con una llamada al JBPM por recibo (concurrencia limitada y caché); si el JBPM ofrece una
-// consulta por lote, solo se cambia esa función.
+// consultaEstadosRecibo: recibe la lista de recibos y devuelve el estado de cada uno. La resuelve la consulta de pagos
+// por lote del servicio de recibos (ver recibos_pago.service.go).
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -24,7 +21,6 @@ import (
 	"time"
 
 	"github.com/astaxie/beego"
-	"github.com/udistrital/admisiones_mid/models"
 	"github.com/udistrital/utils_oas/requestresponse"
 )
 
@@ -34,15 +30,8 @@ const (
 	ReciboPendiente    = "Pendiente pago"
 	ReciboVencido      = "Vencido"
 	ReciboSinRecibo    = "Sin recibo"           // la inscripción no tiene número de recibo
-	ReciboNoEncontrado = "Recibo no encontrado" // tiene número, pero el JBPM no conoce ese recibo
-	ReciboSinVerificar = "Sin verificar"        // el JBPM no respondió bien o a tiempo: no se sabe si pagó
-)
-
-// reciboConEstadosDistintos es el valor interno (y el que se guarda en la caché) de un número para el que el JBPM
-// devolvió varios recibos que no dicen lo mismo. Hacia afuera sale como "Sin verificar" con su motivo.
-const (
-	reciboConEstadosDistintos = "Varios recibos"
-	MotivoVariosRecibos       = "el JBPM devolvió varios recibos con ese número y estados distintos"
+	ReciboNoEncontrado = "Recibo no encontrado" // tiene número, pero el servicio de recibos no lo conoce
+	ReciboSinVerificar = "Sin verificar"        // la consulta de pago no respondió bien o a tiempo: no se sabe si pagó
 )
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -51,8 +40,8 @@ const (
 type configListadoSnp struct {
 	LimiteDefecto     int
 	LimiteMaximo      int
-	TrabajadoresPago  int
-	TimeoutPago       time.Duration // por consulta al JBPM (la descarga usa solo este límite)
+	TrabajadoresPago  int           // consultas a la vez al contar las fichas de los programas de una facultad
+	TimeoutPago       time.Duration // por llamada a la consulta de pagos (la descarga no tiene otro límite menor)
 	PresupuestoPagina time.Duration // tiempo total para verificar los pagos de una página del listado
 	CachePago         time.Duration // recibos pagados: un pago no se revierte
 	CacheNoPago       time.Duration // el resto de estados; "Sin verificar" nunca se guarda
@@ -99,8 +88,7 @@ type FilaListadoSnp struct {
 	NotaFinal       interface{} `json:"NotaFinal"`
 	Recibo          string      `json:"Recibo"`
 	EstadoRecibo    string      `json:"EstadoRecibo"`
-	MotivoRecibo    string      `json:"MotivoRecibo,omitempty"` // por qué quedó "Sin verificar", cuando no es un fallo del JBPM
-	FechaLimite     string      `json:"FechaLimite,omitempty"`  // AAAA-MM-DD; solo en recibos pendientes o vencidos que el JBPM conoce
+	FechaLimite     string      `json:"FechaLimite,omitempty"` // AAAA-MM-DD; solo en recibos pendientes o vencidos
 }
 
 // ListadoSnpPregrado es la respuesta del endpoint.
@@ -162,14 +150,14 @@ type clientesListadoSnp interface {
 }
 
 // consultaEstadosRecibo recibe una lista de números de recibo y devuelve el estado de cada uno (una de las
-// constantes Recibo*). Toda clave pedida debe estar en el resultado. Es el único punto que habla con el JBPM.
+// constantes Recibo*). Es el único punto que consulta el pago.
 type consultaEstadosRecibo func(recibos []string) map[string]string
 
 // ---------------------------------------------------------------------------------------------------------------
 // Punto de entrada
 
 // ConsultarListadoSnpPregrado es el servicio detrás de GET /v1/admision/listado-snp-pregrado.
-func ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento int, busqueda string) requestresponse.APIResponse {
+func ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazamiento int, busqueda, autorizacion string) requestresponse.APIResponse {
 	cfg := leerConfiguracionListadoSnp()
 	if limite <= 0 {
 		limite = cfg.LimiteDefecto
@@ -182,7 +170,7 @@ func ConsultarListadoSnpPregrado(periodo, programa, facultad, limite, desplazami
 	}
 	cli := nuevosClientesListadoSnp(leerConfiguracionCargueSnp())
 	pago := func(recibos []string) map[string]string {
-		return estadosRecibosJbpm(recibos, cfg, cfg.PresupuestoPagina)
+		return estadosRecibos(recibos, cfg, autorizacion, cfg.PresupuestoPagina)
 	}
 	res, err := construirListadoSnp(periodo, programa, facultad, limite, desplazamiento, strings.TrimSpace(busqueda), cli, pago, cfg.TrabajadoresPago)
 	if err != nil {
@@ -361,248 +349,18 @@ func armarFilasListado(fichas []fichaListado, desplazamiento int, personas map[i
 		if !ok {
 			estado = ReciboSinVerificar
 		}
-		motivo := ""
-		if estado == reciboConEstadosDistintos {
-			estado, motivo = ReciboSinVerificar, MotivoVariosRecibos
-		}
 		filas = append(filas, FilaListadoSnp{
 			Orden: desplazamiento + i + 1, FichaId: f.FichaId, InscripcionId: f.InscripcionId, PersonaId: f.PersonaId,
 			ProgramaId: f.ProgramaId, Credencial: f.Credencial, Snp: f.Snp, DocumentoExamen: f.DocumentoExamen,
 			Documento: strings.Join(p.Documentos, " / "), Nombre: p.Nombre, Correo: p.Correo, Telefono: p.Telefono,
 			TipoInscripcion: f.Tipo, Estado: f.Estado, EstadoCodigo: f.EstadoCodigo, NotaFinal: f.NotaFinal,
-			Recibo: f.Recibo, EstadoRecibo: estado, MotivoRecibo: motivo,
+			Recibo: f.Recibo, EstadoRecibo: estado,
 		})
 		if estado == ReciboPendiente || estado == ReciboVencido {
 			filas[len(filas)-1].FechaLimite = fechaLimiteConocida(f.Recibo)
 		}
 	}
 	return filas
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Estado del pago (JBPM)
-
-var (
-	cachePagoMu sync.Mutex
-	cachePago   = map[string]entradaCache{}
-)
-
-func reciboSinNumero(r string) bool {
-	r = strings.TrimSpace(r)
-	return r == "" || r == "0/<nil>" || r == "<nil>" || strings.HasPrefix(r, "0/")
-}
-
-// estadosRecibosJbpm es la función que consulta el pago de una lista de recibos para el listado de pantalla: devuelve
-// el estado de cada uno (una de las constantes Recibo*). Hoy hace una llamada al JBPM por recibo distinto; si el JBPM
-// ofrece una consulta por lote, solo se cambia esta función (y estadosRecibosJbpmDescarga).
-//
-// presupuesto es el tiempo total que se le da a toda la verificación (0 = sin presupuesto: cada consulta solo tiene el
-// límite cfg.TimeoutPago). Lo que no responda dentro del presupuesto queda "Sin verificar".
-func estadosRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time.Duration) map[string]string {
-	res, noProcesados := resolverRecibosJbpm(recibos, cfg, presupuesto)
-	for r := range noProcesados {
-		res[r] = ReciboSinVerificar
-	}
-	return res
-}
-
-// estadosRecibosJbpmDescarga es lo mismo para la descarga por bloques, con una diferencia: lo que no alcanzó a
-// consultarse dentro del presupuesto NO aparece en el resultado (queda "sin procesar", el cliente lo vuelve a pedir),
-// y "Sin verificar" queda solo para los recibos cuya consulta falló de verdad (error, tiempo por consulta, respuesta ilegible).
-func estadosRecibosJbpmDescarga(recibos []string, cfg configListadoSnp, presupuesto time.Duration) map[string]string {
-	res, _ := resolverRecibosJbpm(recibos, cfg, presupuesto)
-	return res
-}
-
-// resolverRecibosJbpm es el núcleo de las dos: usa a lo sumo cfg.TrabajadoresPago llamadas a la vez y una caché por
-// recibo (un recibo pagado se recuerda cfg.CachePago, los demás estados cfg.CacheNoPago y "Sin verificar" no se
-// recuerda: el siguiente intento vuelve a preguntar). Devuelve el estado de los recibos resueltos y el conjunto de los
-// que el presupuesto no dejó consultar (ni intentados ni cortados a medias).
-func resolverRecibosJbpm(recibos []string, cfg configListadoSnp, presupuesto time.Duration) (map[string]string, map[string]bool) {
-	res := map[string]string{}
-	noProcesados := map[string]bool{}
-	var pendientes []string
-	ahora := time.Now()
-	cachePagoMu.Lock()
-	for _, r := range recibos {
-		if _, hecho := res[r]; hecho {
-			continue
-		}
-		if reciboSinNumero(r) {
-			res[r] = ReciboSinRecibo
-			continue
-		}
-		if e, ok := cachePago[r]; ok && ahora.Before(e.expira) {
-			res[r] = e.valor.(string)
-			continue
-		}
-		res[r] = ""
-		pendientes = append(pendientes, r)
-	}
-	cachePagoMu.Unlock()
-	if len(pendientes) == 0 {
-		return res, noProcesados
-	}
-
-	cliente := &http.Client{Timeout: cfg.TimeoutPago}
-	base := beego.AppConfig.String("ConsultarReciboJbpmService")
-	ctx := context.Background()
-	if presupuesto > 0 {
-		var cancelar context.CancelFunc
-		ctx, cancelar = context.WithTimeout(ctx, presupuesto)
-		defer cancelar()
-	}
-	obtenidos := make([]string, len(pendientes)) // "" = el presupuesto no alcanzó
-	ejecutarEnParalelo(len(pendientes), cfg.TrabajadoresPago, func(i int) {
-		if ctx.Err() != nil { // se acabó el presupuesto: esta consulta ni se intenta
-			return
-		}
-		estado := consultarReciboJbpm(ctx, cliente, base, strings.TrimSpace(pendientes[i]))
-		if estado == ReciboSinVerificar && ctx.Err() != nil { // la cortó el presupuesto: no es un fallo del JBPM
-			return
-		}
-		obtenidos[i] = estado
-	})
-
-	cachePagoMu.Lock()
-	defer cachePagoMu.Unlock()
-	for i, r := range pendientes {
-		if obtenidos[i] == "" {
-			delete(res, r)
-			noProcesados[r] = true
-			continue
-		}
-		res[r] = obtenidos[i]
-		switch obtenidos[i] {
-		case ReciboSinVerificar:
-		case ReciboPago:
-			cachePago[r] = entradaCache{expira: time.Now().Add(cfg.CachePago), valor: obtenidos[i]}
-		default:
-			cachePago[r] = entradaCache{expira: time.Now().Add(cfg.CacheNoPago), valor: obtenidos[i]}
-		}
-	}
-	return res, noProcesados
-}
-
-// fechasLimiteRecibo guarda, por número de recibo, la fecha límite de pago (AAAA-MM-DD) que informó el JBPM en la última
-// consulta de un recibo pendiente o vencido. Es un dato accesorio para explicar el estado: no interviene en la clasificación.
-var (
-	fechasLimiteMu     sync.Mutex
-	fechasLimiteRecibo = map[string]string{}
-)
-
-func fechaLimiteConocida(recibo string) string {
-	fechasLimiteMu.Lock()
-	defer fechasLimiteMu.Unlock()
-	return fechasLimiteRecibo[strings.TrimSpace(recibo)]
-}
-
-// fechaLimiteReciboJbpm extrae la fecha límite (solo el día) de la respuesta del JBPM; vacío si no viene.
-func fechaLimiteReciboJbpm(cuerpo interface{}) string {
-	raiz, _ := cuerpo.(map[string]interface{})
-	coleccion, _ := raiz["reciboCollection"].(map[string]interface{})
-	var recibo map[string]interface{}
-	switch v := coleccion["recibo"].(type) {
-	case []interface{}:
-		if len(v) > 0 {
-			recibo, _ = v[0].(map[string]interface{})
-		}
-	case map[string]interface{}:
-		recibo = v
-	}
-	f, _ := recibo["fecha_extraordinario"].(string)
-	if len(f) >= 10 {
-		return f[:10]
-	}
-	return ""
-}
-
-func consultarReciboJbpm(ctx context.Context, cliente *http.Client, base, recibo string) string {
-	req, err := http.NewRequestWithContext(ctx, "GET", base+"consulta_recibo/"+recibo, nil)
-	if err != nil {
-		return ReciboSinVerificar
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := cliente.Do(req)
-	if err != nil {
-		return ReciboSinVerificar
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ReciboSinVerificar
-	}
-	var cuerpo interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&cuerpo); err != nil {
-		return ReciboSinVerificar
-	}
-	estado := clasificarReciboJbpm(cuerpo)
-	if estado == ReciboPendiente || estado == ReciboVencido {
-		if f := fechaLimiteReciboJbpm(cuerpo); f != "" {
-			fechasLimiteMu.Lock()
-			fechasLimiteRecibo[recibo] = f
-			fechasLimiteMu.Unlock()
-		}
-	}
-	return estado
-}
-
-// clasificarReciboJbpm interpreta la respuesta de consulta_recibo. Una colección vacía significa que el JBPM no
-// conoce el recibo ("Recibo no encontrado"); una forma que no se reconoce o una fecha ilegible deja el recibo sin
-// verificar. El JBPM puede devolver varias filas para un número (una por pago, o recibos de personas distintas): si
-// todas dicen lo mismo ese es el estado; si no, no se sabe cuál es el del aspirante.
-func clasificarReciboJbpm(cuerpo interface{}) string {
-	raiz, ok := cuerpo.(map[string]interface{})
-	if !ok {
-		return ReciboSinVerificar
-	}
-	coleccion, ok := raiz["reciboCollection"].(map[string]interface{})
-	if !ok {
-		return ReciboSinVerificar
-	}
-	var filas []interface{}
-	switch v := coleccion["recibo"].(type) {
-	case []interface{}:
-		filas = v
-	case map[string]interface{}:
-		filas = []interface{}{v}
-	case nil:
-		return ReciboNoEncontrado
-	}
-	if len(filas) == 0 {
-		return ReciboNoEncontrado
-	}
-	estado := ""
-	for i, f := range filas {
-		recibo, _ := f.(map[string]interface{})
-		actual := ReciboNoEncontrado
-		if recibo != nil {
-			actual = clasificarFilaRecibo(recibo)
-		}
-		if i > 0 && actual != estado {
-			return reciboConEstadosDistintos
-		}
-		estado = actual
-	}
-	return estado
-}
-
-// clasificarFilaRecibo da el estado de una de las filas de la respuesta.
-func clasificarFilaRecibo(recibo map[string]interface{}) string {
-	if fmt.Sprint(recibo["estado"]) == "A" && fmt.Sprint(recibo["pago"]) == "S" {
-		return ReciboPago
-	}
-	limite, ok := recibo["fecha_extraordinario"].(string)
-	if !ok {
-		return ReciboSinVerificar
-	}
-	enTiempo, err := models.VerificarFechaLimite(limite)
-	if err != nil {
-		return ReciboSinVerificar
-	}
-	if enTiempo {
-		return ReciboPendiente
-	}
-	return ReciboVencido
 }
 
 // ---------------------------------------------------------------------------------------------------------------
