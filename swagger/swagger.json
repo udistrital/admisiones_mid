@@ -52,28 +52,26 @@
                 "operationId": "AdmisionController.ListadoAdmitidos",
                 "parameters": [
                     {
-                        "in": "query",
+                        "in": "path",
                         "name": "id_periodo",
                         "description": "Id del periodo",
                         "required": true,
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "string"
                     },
                     {
-                        "in": "query",
+                        "in": "path",
                         "name": "id_Nivel",
-                        "description": "Id del Nivel proyecto",
+                        "description": "Id del estado de inscripcion",
                         "required": true,
                         "type": "integer",
                         "format": "int64"
                     },
                     {
-                        "in": "query",
+                        "in": "path",
                         "name": "id_curricular",
-                        "description": "Id del estado del proyecto",
+                        "description": "Id del proyecto curricular",
                         "required": true,
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -93,6 +91,24 @@
                 ],
                 "description": "get proyecto curriculares de facultad",
                 "operationId": "AdmisionController.GetAcademicoAspirantesInscritos",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "description": "Id de la facultad",
+                        "required": true,
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    {
+                        "in": "path",
+                        "name": "idNivel",
+                        "description": "Id del nivel de formacion",
+                        "required": true,
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "{}"
@@ -535,20 +551,18 @@
                 "operationId": "AdmisionController.GetEvaluarAspirantesPregrado",
                 "parameters": [
                     {
-                        "in": "query",
+                        "in": "path",
                         "name": "id_periodo",
                         "description": "Id del periodo",
                         "required": true,
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "string"
                     },
                     {
-                        "in": "query",
-                        "name": "id_proyecto",
-                        "description": "Id del proyecto",
+                        "in": "path",
+                        "name": "id_programa",
+                        "description": "Id del programa academico",
                         "required": true,
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -678,28 +692,25 @@
                 "operationId": "AdmisionController.ListadoOficializados",
                 "parameters": [
                     {
-                        "in": "query",
+                        "in": "path",
                         "name": "id_periodo",
                         "description": "Id del periodo",
                         "required": true,
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "string"
                     },
                     {
-                        "in": "query",
+                        "in": "path",
                         "name": "id_Nivel",
-                        "description": "Id del Nivel proyecto",
+                        "description": "Id del nivel de formacion",
                         "required": true,
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "string"
                     },
                     {
-                        "in": "query",
+                        "in": "path",
                         "name": "id_Estado_Formacion",
-                        "description": "Id del estado del proyecto",
+                        "description": "Id del estado de formacion",
                         "required": true,
-                        "type": "integer",
-                        "format": "int64"
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -1099,15 +1110,24 @@
                 "tags": [
                     "liquidacion"
                 ],
-                "description": "get Liquidacion by id",
+                "description": "get Liquidacion by periodo y proyecto",
                 "operationId": "LiquidacionController.GetLiquidacion",
                 "parameters": [
                     {
-                        "in": "path",
-                        "name": "id",
-                        "description": "The key for staticblock",
+                        "in": "query",
+                        "name": "id_periodo",
+                        "description": "Id del periodo",
                         "required": true,
-                        "type": "string"
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    {
+                        "in": "query",
+                        "name": "id_proyecto",
+                        "description": "Id del proyecto curricular",
+                        "required": true,
+                        "type": "integer",
+                        "format": "int64"
                     }
                 ],
                 "responses": {
@@ -1158,7 +1178,7 @@
                     "liquidacion"
                 ],
                 "description": "create InformeLiquidacionPosgrado",
-                "operationId": "LiquidacionController.Create",
+                "operationId": "LiquidacionController.PostInformePosgrado",
                 "parameters": [
                     {
                         "in": "body",
@@ -1189,7 +1209,7 @@
                     "liquidacion"
                 ],
                 "description": "create InformeLiquidacionPregrado",
-                "operationId": "LiquidacionController.Create",
+                "operationId": "LiquidacionController.PostInformePregrado",
                 "parameters": [
                     {
                         "in": "body",

@@ -43,8 +43,9 @@ func (c *LiquidacionController) Post() {
 
 // GetLiquidacion ...
 // @Title GetLiquidacion
-// @Description get Liquidacion by id
-// @Param	id		path 	string	true		"The key for staticblock"
+// @Description get Liquidacion by periodo y proyecto
+// @Param	id_periodo		query	int64	true		"Id del periodo"
+// @Param	id_proyecto		query	int64	true		"Id del proyecto curricular"
 // @Success 200 {object} models.Liquidacion
 // @Failure 403 :id is empty
 // @router / [get]
@@ -114,7 +115,7 @@ func (c *LiquidacionController) Delete() {
 }
 
 // PostInformePregrado ...
-// @Title Create
+// @Title PostInformePregrado
 // @Description create InformeLiquidacionPregrado
 // @Param	body		body 	models.Liquidacion	true		"body for Liquidacion content"
 // @Success 201 {object} models.Liquidacion
@@ -133,7 +134,7 @@ func (c *LiquidacionController) PostInformePregrado() {
 }
 
 // PostInformeposgrado ...
-// @Title Create
+// @Title PostInformePosgrado
 // @Description create InformeLiquidacionPosgrado
 // @Param	body		body 	models.Liquidacion	true		"body for Liquidacion content"
 // @Success 201 {object} models.Liquidacion

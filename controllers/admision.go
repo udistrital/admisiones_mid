@@ -456,6 +456,8 @@ func (c *AdmisionController) GetFacultadAspirantesInscritos() {
 // GetAcademicoAspirantesInscritos  ...
 // @Title GetAcademicoAspirantesInscritos
 // @Description get proyecto curriculares de facultad
+// @Param	id		path	int	true		"Id de la facultad"
+// @Param	idNivel		path	int	true		"Id del nivel de formacion"
 // @Success 200 {}
 // @Failure 404 not found resource
 // @router /academicos/inscritos/:id/:idNivel [get]
@@ -475,8 +477,8 @@ func (c *AdmisionController) GetAcademicoAspirantesInscritos() {
 // GetEvaluarAspirantesPregrado ...
 // @Title GetEvaluarAspirantesPregrado
 // @Description get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
-// @Param	id_periodo		query 	int	true		"Id del periodo"
-// @Param	id_proyecto		query 	int	true		"Id del proyecto"
+// @Param	id_periodo		path	string	true		"Id del periodo"
+// @Param	id_programa		path	string	true		"Id del programa academico"
 // @Success 200 {}
 // @Failure 404 not found resource
 // @router /evaluacionpregrado/:id_periodo/:id_programa [get]
@@ -500,9 +502,9 @@ func (c *AdmisionController) GetEvaluarAspirantesPregrado() {
 // ListadoOficializados ...
 // @Title ListadoOficializados
 // @Description get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
-// @Param	id_periodo		query 	int	true		"Id del periodo"
-// @Param	id_Nivel		query 	int	true		"Id del Nivel proyecto"
-// @Param	id_Estado_Formacion		query 	int	true		"Id del estado del proyecto"
+// @Param	id_periodo		path	string	true		"Id del periodo"
+// @Param	id_Nivel		path	string	true		"Id del nivel de formacion"
+// @Param	id_Estado_Formacion		path	string	true		"Id del estado de formacion"
 // @Success 200 {}
 // @Failure 404 not found resource
 // @router /listadooficializados/:id_periodo/:id_Nivel/:id_Estado_Formacion [get]
@@ -524,9 +526,9 @@ func (c *AdmisionController) ListadoOficializados() {
 // ListadoAdmitidos ...
 // @Title ListadoAdmitidos
 // @Description get Lista estados aspirantes Evaluados  by id_periodo id_nivel id_proyecto and tipo_lista
-// @Param	id_periodo		query 	int	true		"Id del periodo"
-// @Param	id_Nivel		query 	int	true		"Id del Nivel proyecto"
-// @Param	id_curricular		query 	int	true		"Id del estado del proyecto"
+// @Param	id_periodo		path	string	true		"Id del periodo"
+// @Param	id_Nivel		path	int	true		"Id del estado de inscripcion"
+// @Param	id_curricular		path	string	true		"Id del proyecto curricular"
 // @Success 200 {}
 // @Failure 404 not found resource
 // @router /Listadoadmitidos/:id_periodo/:id_Nivel/:id_curricular [get]
